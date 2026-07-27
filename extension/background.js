@@ -471,6 +471,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse(await refreshBackendStatus());
         break;
       }
+      case "CONFIRM_AND_GREET": {
+        try {
+          const ids = Array.isArray(msg.ids) ? msg.ids.map(Number).filter((n) => n > 0) : [];
+          if (!ids.length) {
+            sendResponse({ ...getPublicStatus(), ok: false, message: "未选择岗位" });
+            break;
+          }
+          const conf = await confirmMatches(ids);
+          if (!conf.ok) {
+            sendResponse({
+              ...getPublicStatus(),
+              ok: false,
+              message: (conf.body && conf.body.error) || "确认失败",
+            });
+            break;
+          }
+          const status = startExecute();
+          sendResponse({ ...status, ok: true, confirmed: conf.body?.updated ?? ids.length });
+        } catch (e) {
+          sendResponse({ ...getPublicStatus(), ok: false, message: String(e.message || e) });
+        }
+        break;
+      }
       case "HEALTHZ":
         sendResponse({ ok: await healthz() });
         break;
@@ -483,3 +506,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 refreshBackendStatus();
 setInterval(refreshBackendStatus, HEALTH_INTERVAL_MS);
+
+// Open side panel when clicking the extension icon
+if (chrome.sidePanel?.setPanelBehavior) {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+}

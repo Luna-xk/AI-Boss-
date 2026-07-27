@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI简历 Boss 助手</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>AI简历</h1>
+        <p class="sub">Boss 半自动助手</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span id="pill-backend" class="pill off">后端</span>
+      <span id="pill-circuit" class="pill">熔断</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="jobs">岗位</button>
+    <button type="button" class="tab" data-tab="settings">设置</button>
+    <button type="button" class="tab" data-tab="stats">日报</button>
+  </nav>
+
+  <main>
+    <section id="panel-jobs" class="panel active">
+      <p class="lead">在 Boss 搜索页加载列表后采集，勾选合适岗位再打招呼。</p>
+
+      <div class="toolbar">
+        <button type="button" class="btn ghost" id="btn-scrape-list">采集列表</button>
+        <button type="button" class="btn ghost" id="btn-scrape-detail">采集当前</button>
+        <button type="button" class="btn ghost" id="btn-refresh">刷新</button>
+      </div>
+
+      <div class="toolbar secondary">
+        <label class="check"><input type="checkbox" id="check-all" /> 全选</label>
+        <span id="selection-count" class="muted">已选 0</span>
+        <button type="button" class="btn danger ghost" id="btn-skip">忽略</button>
+        <button type="button" class="btn primary" id="btn-greet">打招呼</button>
+      </div>
+
+      <p id="jobs-msg" class="toast" hidden></p>
+      <div id="job-list" class="job-list"></div>
+      <p id="job-empty" class="empty">暂无待确认岗位。打开 Boss 搜索页后点「采集列表」。</p>
+
+      <div class="toolbar footer-actions">
+        <button type="button" class="btn ghost" id="btn-stop" disabled>暂停执行</button>
+        <button type="button" class="btn ghost" id="btn-close-circuit" disabled>解除熔断</button>
+      </div>
+    </section>
+
+    <section id="panel-settings" class="panel">
+      <p class="lead">筛选条件与打招呼文案保存在本机后端。</p>
+      <form id="settings-form" class="form">
+        <label>城市（逗号分隔）<input name="cities" placeholder="北京,上海" /></label>
+        <div class="grid2">
+          <label>薪资下限 K<input name="salary_min" type="number" min="0" /></label>
+          <label>薪资上限 K<input name="salary_max" type="number" min="0" /></label>
+        </div>
+        <label>关键词<input name="keywords" placeholder="Go,后端" /></label>
+        <label>排除关键词<input name="exclude_keywords" /></label>
+        <label>排除公司<input name="exclude_companies" /></label>
+        <div class="grid2">
+          <label>最低分<input name="min_score" type="number" min="0" max="100" /></label>
+          <label>日投递上限<input name="daily_apply_max" type="number" min="1" /></label>
+        </div>
+        <label class="check"><input name="allow_remote" type="checkbox" /> 允许远程</label>
+        <label>打招呼模板<textarea name="greeting_template" rows="4"></textarea></label>
+        <button type="submit" class="btn primary block">保存设置</button>
+      </form>
+      <p id="settings-msg" class="toast" hidden></p>
+      <p class="muted tip">简历请在本机控制台设置页上传一次：<code>http://127.0.0.1:8787/settings.html</code>（侧边栏下版会支持上传）。</p>
+    </section>
+
+    <section id="panel-stats" class="panel">
+      <p class="lead">今日进度（UTC 日界）。</p>
+      <dl id="stats-grid" class="stats"></dl>
+      <button type="button" class="btn ghost block" id="btn-stats-refresh">刷新日报</button>
+    </section>
+  </main>
+
+  <script src="lib/api.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>

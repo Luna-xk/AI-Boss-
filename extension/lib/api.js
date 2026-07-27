@@ -48,3 +48,34 @@ async function openCircuit(reason) {
 async function closeCircuit() {
   return request("/api/circuit/close", { method: "POST", body: "{}" });
 }
+
+async function listMatches(status) {
+  const q = encodeURIComponent(status || "pending_confirm");
+  return request(`/api/matches?status=${q}`);
+}
+
+async function confirmMatches(ids) {
+  return request("/api/matches/confirm", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+async function skipMatches(ids) {
+  return request("/api/matches/skip", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+async function getConfig() {
+  return request("/api/config");
+}
+
+async function putConfig(cfg) {
+  return request("/api/config", { method: "PUT", body: JSON.stringify(cfg) });
+}
+
+async function getReportToday() {
+  return request("/api/report/today");
+}

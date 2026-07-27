@@ -4,37 +4,13 @@
   <meta charset="UTF-8" />
   <title>AI简历 Boss 助手</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 12px; min-width: 260px; }
-    .status { margin-bottom: 10px; font-size: 14px; }
-    .online { color: #0a7; }
-    .offline { color: #c33; }
-    .circuit { font-size: 12px; margin-bottom: 12px; color: #555; }
-    .circuit.open { color: #c33; font-weight: 600; }
-    .row { display: flex; gap: 6px; margin-bottom: 6px; }
-    button { flex: 1; padding: 6px 8px; font-size: 12px; cursor: pointer; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .hint { font-size: 11px; color: #666; margin: 0 0 8px; line-height: 1.4; }
-    .msg { font-size: 11px; margin-top: 8px; color: #444; min-height: 1.2em; }
-    .msg.err { color: #c33; }
-    .msg.ok { color: #0a7; }
+    body { font-family: system-ui, sans-serif; margin: 14px; width: 220px; color: #1c1915; }
+    p { font-size: 12px; line-height: 1.5; color: #6b645a; }
+    strong { color: #1c1915; }
   </style>
 </head>
 <body>
-  <div id="backend-status" class="status offline">后端：检测中…</div>
-  <div id="circuit-status" class="circuit">熔断：—</div>
-  <p class="hint">在职位搜索页滚动加载更多后，点「采集列表」可一次上报当前页可见岗位。</p>
-  <div class="row">
-    <button type="button" id="btn-scrape-list">采集列表</button>
-    <button type="button" id="btn-scrape-detail">采集当前</button>
-  </div>
-  <div class="row">
-    <button type="button" id="btn-start-execute">开始执行</button>
-    <button type="button" id="btn-stop-execute" disabled>暂停执行</button>
-  </div>
-  <div class="row">
-    <button type="button" id="btn-close-circuit">解除熔断</button>
-  </div>
-  <div id="scrape-msg" class="msg"></div>
-  <script src="popup.js"></script>
+  <p><strong>请点击工具栏图标打开侧边栏。</strong></p>
+  <p>若未自动打开：右键扩展图标 →「侧边栏」或「打开侧面板」。</p>
 </body>
 </html>
