@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"aijianli/internal/llm"
 	"aijianli/internal/resume"
@@ -58,8 +59,24 @@ func TestStaticSummarizerTruncates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 50 {
-		t.Fatalf("got len=%d want 50", len(out))
+	if utf8.RuneCountInString(out) != 50 {
+		t.Fatalf("got runeCount=%d want 50", utf8.RuneCountInString(out))
+	}
+}
+
+func TestStaticSummarizerTruncatesUTF8(t *testing.T) {
+	// Chinese runes are multi-byte; truncation must not split a code point.
+	raw := "工程师ABC"
+	sum := resume.StaticSummarizer{MaxLen: 3}
+	out, err := sum.Summarize(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "工程师" {
+		t.Fatalf("got %q want %q", out, "工程师")
+	}
+	if !utf8.ValidString(out) {
+		t.Fatalf("invalid UTF-8: %q", out)
 	}
 }
 

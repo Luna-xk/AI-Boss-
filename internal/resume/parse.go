@@ -34,10 +34,22 @@ func (s StaticSummarizer) Summarize(ctx context.Context, raw string) (string, er
 	if max <= 0 {
 		max = 2000
 	}
-	if len(raw) <= max {
-		return raw, nil
+	return truncateRunes(raw, max), nil
+}
+
+// truncateRunes keeps at most max runes so truncation never splits a UTF-8 code point.
+func truncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
 	}
-	return raw[:max], nil
+	n := 0
+	for i := range s {
+		if n == max {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }
 
 // LLMSummarizer asks an OpenAI-compatible chat client for a structured resume summary.
@@ -168,29 +180,39 @@ func extractDOCX(content []byte) (string, error) {
 	return xmlText(data), nil
 }
 
-// xmlText collects character data from WordprocessingML, inserting spaces between runs.
+// xmlText extracts WordprocessingML text: adjacent w:t runs are concatenated directly;
+// newlines/tabs are inserted only at paragraph/break/tab boundaries.
 func xmlText(data []byte) string {
 	dec := xml.NewDecoder(bytes.NewReader(data))
-	var parts []string
+	var b strings.Builder
+	inT := false
 	for {
 		tok, err := dec.Token()
 		if err != nil {
 			break
 		}
 		switch t := tok.(type) {
-		case xml.CharData:
-			s := strings.TrimSpace(string(t))
-			if s != "" {
-				parts = append(parts, s)
-			}
 		case xml.StartElement:
-			// Preserve paragraph breaks.
-			if t.Name.Local == "p" || t.Name.Local == "br" || t.Name.Local == "tab" {
-				if len(parts) > 0 && parts[len(parts)-1] != "\n" {
-					parts = append(parts, "\n")
-				}
+			switch t.Name.Local {
+			case "t":
+				inT = true
+			case "br", "cr":
+				b.WriteByte('\n')
+			case "tab":
+				b.WriteByte('\t')
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "t":
+				inT = false
+			case "p":
+				b.WriteByte('\n')
+			}
+		case xml.CharData:
+			if inT {
+				b.Write(t)
 			}
 		}
 	}
-	return strings.TrimSpace(strings.Join(parts, " "))
+	return strings.TrimSpace(b.String())
 }
