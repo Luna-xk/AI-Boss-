@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "AI简历 Boss 助手",
+  "version": "0.1.0",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "http://127.0.0.1:8787/*",
+    "*://*.zhipin.com/*"
+  ],
+  "action": { "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{
+    "matches": ["*://*.zhipin.com/*"],
+    "js": ["content.js"],
+    "run_at": "document_idle"
+  }]
+}
