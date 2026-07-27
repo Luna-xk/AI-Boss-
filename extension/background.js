@@ -70,7 +70,7 @@ function activeZhipinTab() {
   });
 }
 
-function sendToContent(tabId, message) {
+function sendToContentRaw(tabId, message) {
   return new Promise((resolve, reject) => {
     chrome.tabs.sendMessage(tabId, message, (resp) => {
       if (chrome.runtime.lastError) {
@@ -80,6 +80,37 @@ function sendToContent(tabId, message) {
       resolve(resp);
     });
   });
+}
+
+/** Inject content.js when auto-inject missed (SPA / already-open tab). */
+async function ensureContentScript(tabId) {
+  try {
+    await sendToContentRaw(tabId, { type: "PING" });
+    return;
+  } catch {
+    /* not injected yet */
+  }
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ["content.js"],
+  });
+  await sleep(200);
+  await sendToContentRaw(tabId, { type: "PING" });
+}
+
+async function sendToContent(tabId, message) {
+  await ensureContentScript(tabId);
+  try {
+    return await sendToContentRaw(tabId, message);
+  } catch (e) {
+    // One more inject+retry for flaky SPA navigations
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ["content.js"],
+    });
+    await sleep(300);
+    return sendToContentRaw(tabId, message);
+  }
 }
 
 function waitTabComplete(tabId, timeoutMs = 25000) {
@@ -159,20 +190,35 @@ async function ingestOne(job) {
 
 async function scrapeCurrentPage() {
   const tab = await activeZhipinTab();
-  const scraped = await sendToContent(tab.id, { type: "SCRAPE_PAGE" });
+  let scraped;
+  try {
+    scraped = await sendToContent(tab.id, { type: "SCRAPE_PAGE" });
+  } catch (e) {
+    const msg = String(e.message || e);
+    state.lastScrape = { ok: false, error_code: "inject_failed", message: msg };
+    return {
+      ok: false,
+      error_code: "inject_failed",
+      message: "无法注入页面脚本，请刷新 Boss 页面后再点采集本页",
+    };
+  }
 
   if (!scraped) {
     return { ok: false, error_code: "no_response", message: "content script no response" };
   }
 
+  // Soft fail: do not trip circuit on empty/home pages — only when DOM looks like a job UI but parse failed.
   if (scraped.error_code === "selector_missing") {
-    const r = await openCircuit("selector_missing");
-    if (r.ok && r.body) {
-      state.circuit = { open: true, reason: "selector_missing" };
-    } else {
-      state.circuit = { open: true, reason: "selector_missing" };
+    const hard = !!scraped.hard;
+    if (hard) {
+      const r = await openCircuit("selector_missing");
+      state.circuit = { open: true, reason: (r.body && r.body.reason) || "selector_missing" };
     }
-    state.lastScrape = { ok: false, error_code: "selector_missing", message: scraped.message || "" };
+    state.lastScrape = {
+      ok: false,
+      error_code: "selector_missing",
+      message: scraped.message || "",
+    };
     return {
       ok: false,
       error_code: "selector_missing",
@@ -414,6 +460,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       case "STOP_EXECUTE":
         sendResponse(stopExecute());
         break;
+      case "CLOSE_CIRCUIT": {
+        try {
+          await closeCircuit();
+          state.circuit = { open: false, reason: "" };
+        } catch (e) {
+          /* ignore */
+        }
+        sendResponse(await refreshBackendStatus());
+        break;
+      }
       case "HEALTHZ":
         sendResponse({ ok: await healthz() });
         break;

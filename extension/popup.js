@@ -4,6 +4,7 @@ const scrapeMsgEl = document.getElementById("scrape-msg");
 const btnScrapePage = document.getElementById("btn-scrape-page");
 const btnStartExecute = document.getElementById("btn-start-execute");
 const btnStopExecute = document.getElementById("btn-stop-execute");
+const btnCloseCircuit = document.getElementById("btn-close-circuit");
 
 const REASON_LABELS = {
   captcha: "验证码",
@@ -43,20 +44,25 @@ function render(status) {
     circuitEl.className = "circuit";
   }
 
-  const disabled = !online || c.open;
-  btnScrapePage.disabled = disabled;
-  btnStartExecute.disabled = disabled || status.executing;
+  // Allow scrape even when circuit open (so user can retry after reload); block execute only
+  btnScrapePage.disabled = !online;
+  btnStartExecute.disabled = !online || c.open || status.executing;
   btnStopExecute.disabled = !status.executing;
+  btnCloseCircuit.disabled = !online || !c.open;
 }
 
 function formatScrapeResult(scrape) {
   if (!scrape) return;
   if (scrape.error_code === "selector_missing") {
-    setScrapeMsg("选择器失效，已触发熔断", "err");
+    setScrapeMsg(scrape.message || "选择器失效，请点开右侧有「立即沟通」的岗位后再采", "err");
     return;
   }
-  if (scrape.error_code === "not_zhipin_tab") {
-    setScrapeMsg("请在 Boss 职位页使用", "err");
+  if (scrape.error_code === "not_job_page" || scrape.error_code === "not_zhipin_tab") {
+    setScrapeMsg(scrape.message || "请在 Boss 职位页使用", "err");
+    return;
+  }
+  if (scrape.error_code === "inject_failed") {
+    setScrapeMsg(scrape.message || "请刷新 Boss 页面后再采集", "err");
     return;
   }
   if (scrape.error_code === "no_active_tab") {
@@ -67,7 +73,7 @@ function formatScrapeResult(scrape) {
     setScrapeMsg(scrape.message || scrape.error_code || "采集失败", "err");
     return;
   }
-  setScrapeMsg(`已上报 ${scrape.ingested}/${scrape.total} 条`, "ok");
+  setScrapeMsg(`已上报 ${scrape.ingested}/${scrape.total} 条（规则未过的不会进待确认）`, "ok");
 }
 
 async function refresh() {
@@ -89,7 +95,6 @@ btnScrapePage.addEventListener("click", async () => {
   } catch (e) {
     setScrapeMsg(String(e.message || e), "err");
   } finally {
-    // Restore button enabled state even when catch skipped render
     try {
       await refresh();
     } catch {
@@ -107,6 +112,11 @@ btnStopExecute.addEventListener("click", async () => {
   const status = await send("STOP_EXECUTE");
   render(status);
   setScrapeMsg("已暂停执行");
+});
+btnCloseCircuit.addEventListener("click", async () => {
+  const status = await send("CLOSE_CIRCUIT");
+  render(status);
+  setScrapeMsg("已解除熔断", "ok");
 });
 
 refresh();

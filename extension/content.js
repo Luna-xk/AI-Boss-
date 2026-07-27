@@ -56,7 +56,7 @@ const SELECTORS = {
   listLink: ["a.job-name", "a[href*='job_detail']", "a[href*='encryptJobId']"],
 };
 
-const SALARY_RE = /(\d+)\s*-\s*(\d+)\s*K/i;
+const SALARY_RE = /(\d+)\s*[-–—~～]\s*(\d+)\s*[Kk千]/;
 
 function textOf(el) {
   return (el?.textContent || "").replace(/\s+/g, " ").trim();
@@ -95,12 +95,198 @@ function extractPlatformIdFromUrl(url) {
     const enc =
       u.searchParams.get("encryptJobId") ||
       u.searchParams.get("jobId") ||
+      u.searchParams.get("lid") ||
       u.searchParams.get("securityId");
     if (enc) return enc;
   } catch {
     /* ignore */
   }
   return "";
+}
+
+function findClickableByText(texts) {
+  const nodes = Array.from(document.querySelectorAll("a, button, span, div"));
+  for (const el of nodes) {
+    const t = textOf(el);
+    if (!t || t.length > 20) continue;
+    if (texts.some((x) => t === x || t.includes(x))) return el;
+  }
+  return null;
+}
+
+function findSalaryNear(root) {
+  const text = textOf(root) || "";
+  const m = text.match(SALARY_RE);
+  return m ? m[0] : "";
+}
+
+/** Prefer the right-hand detail panel on /web/geek/job split view. */
+function findDetailPanel() {
+  const chatBtn = findClickableByText(["立即沟通", "继续沟通"]);
+  if (chatBtn) {
+    let el = chatBtn;
+    for (let i = 0; i < 12 && el; i++) {
+      const sal = findSalaryNear(el);
+      if (sal && textOf(el).length > 40 && textOf(el).length < 20000) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+  }
+  return (
+    firstEl([
+      ".job-detail-box",
+      ".job-detail",
+      ".job-body",
+      "#job-detail",
+      "[class*='job-detail']",
+      ".detail-content",
+    ]) || null
+  );
+}
+
+function findSelectedCard() {
+  const cards = collectCards();
+  for (const card of cards) {
+    const cls = card.className || "";
+    if (/active|selected|checked|current/i.test(String(cls))) return card;
+    if (card.getAttribute("aria-selected") === "true") return card;
+  }
+  // Fallback: card that contains a job_detail link matching location.hash / history
+  return cards[0] || null;
+}
+
+function collectCards() {
+  for (const sel of SELECTORS.listCard) {
+    try {
+      const cards = Array.from(document.querySelectorAll(sel));
+      if (cards.length) return cards;
+    } catch {
+      /* skip */
+    }
+  }
+  // Broad fallback: anchors to job_detail
+  const links = Array.from(document.querySelectorAll("a[href*='job_detail']"));
+  const cards = [];
+  for (const a of links) {
+    const card = a.closest("li, div[class*='job'], div[class*='Job']") || a.parentElement;
+    if (card && !cards.includes(card)) cards.push(card);
+  }
+  return cards;
+}
+
+function titleFromPanel(panel) {
+  const fromSel = firstText(SELECTORS.detailTitle, panel);
+  if (fromSel && fromSel.length < 80) return fromSel;
+  // Heuristic: first reasonably short line that isn't salary/button
+  const lines = textOf(panel)
+    .split(/\n|(?<=\s{2,})/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const line of lines.slice(0, 12)) {
+    if (SALARY_RE.test(line)) continue;
+    if (/立即沟通|继续沟通|收藏|不感兴趣/.test(line)) continue;
+    if (line.length >= 4 && line.length <= 60) return line;
+  }
+  return "";
+}
+
+function companyFromCardOrPanel(card, panel) {
+  let company = "";
+  if (card) company = firstText(SELECTORS.listCompany, card) || firstText(SELECTORS.detailCompany, card);
+  if (!company && panel) company = firstText(SELECTORS.detailCompany, panel);
+  if (company) return company;
+  // Heuristic near 立即沟通: company often appears as short non-salary line
+  const sample = textOf(panel || document.body).slice(0, 1500);
+  const m = sample.match(/(?:公司|企业)?\s*([^\n]{2,40}(?:科技|网络|信息|有限|集团|银行|证券))/);
+  return m ? m[1].trim() : "未知公司";
+}
+
+function cityFromCardOrPanel(card, panel) {
+  let city = "";
+  if (card) city = firstText(SELECTORS.listCity, card);
+  if (!city && panel) city = firstText(SELECTORS.detailCity, panel);
+  if (city) return city;
+  const sample = textOf(panel || card || document.body);
+  const m = sample.match(/(北京|上海|广州|深圳|杭州|成都|武汉|南京|苏州|西安|长沙|重庆|天津|青岛|大连|厦门|合肥|郑州|远程|全国)/);
+  return m ? m[1] : "";
+}
+
+function scrapeSplitViewActiveJob() {
+  const panel = findDetailPanel();
+  const card = findSelectedCard();
+  if (!panel && !card) {
+    return {
+      error_code: "not_job_page",
+      message: "未识别到职位详情，请先在左侧点开一个岗位，再点「采集本页」",
+    };
+  }
+
+  const root = panel || card;
+  let url = location.href.split("#")[0];
+  let platform_id = extractPlatformIdFromUrl(url);
+
+  if (card) {
+    const linkEl =
+      firstEl(SELECTORS.listLink, card) ||
+      card.querySelector("a[href*='job_detail'], a[href*='encryptJobId']");
+    if (linkEl?.href) {
+      url = linkEl.href;
+      platform_id = extractPlatformIdFromUrl(url) || platform_id;
+    }
+    platform_id =
+      platform_id ||
+      card.getAttribute("data-jobid") ||
+      card.getAttribute("data-lid") ||
+      "";
+  }
+
+  const title = (panel ? titleFromPanel(panel) : "") || (card ? firstText(SELECTORS.listTitle, card) : "");
+  const company = companyFromCardOrPanel(card, panel);
+  const salary_text =
+    (panel ? firstText(SELECTORS.detailSalary, panel) : "") ||
+    findSalaryNear(root) ||
+    (card ? firstText(SELECTORS.listSalary, card) : "");
+  const city = cityFromCardOrPanel(card, panel);
+  const jd =
+    (panel ? firstText(SELECTORS.detailJD, panel) : "") ||
+    textOf(panel).slice(0, 4000);
+  const { salary_min, salary_max } = parseSalary(salary_text);
+
+  if (!platform_id) {
+    // Stable-enough fallback so ingest can still dedup by URL+title
+    platform_id = `geek-${btoa(unescape(encodeURIComponent(title + "|" + company))).slice(0, 24)}`;
+  }
+  if (!title) {
+    return {
+      error_code: "selector_missing",
+      hard: false,
+      message: "读不到岗位标题：请先点击左侧列表中的某个职位，等右侧详情出现后再采集",
+    };
+  }
+
+  return {
+    job: {
+      platform_id,
+      title,
+      company: company || "未知公司",
+      salary_text,
+      salary_min,
+      salary_max,
+      city,
+      jd,
+      url,
+    },
+  };
+}
+
+function isGeekJobSearchPage() {
+  return /\/web\/geek\/job/i.test(location.pathname) || /\/web\/geek\/job-recommend/i.test(location.pathname);
+}
+
+function isHomeOrUselessPage() {
+  const p = location.pathname;
+  return p === "/" || p === "/web/geek/index" || /\/web\/geek\/?(index)?$/i.test(p);
 }
 
 function isDetailPage() {
@@ -130,24 +316,31 @@ function emptyJob() {
 
 function scrapeDetailPage() {
   const url = location.href.split("#")[0];
-  const platform_id = extractPlatformIdFromUrl(url);
-  const title = firstText(SELECTORS.detailTitle);
-  const company = firstText(SELECTORS.detailCompany);
-  const salary_text = firstText(SELECTORS.detailSalary);
-  const city = firstText(SELECTORS.detailCity);
-  const jd = firstText(SELECTORS.detailJD);
+  let platform_id = extractPlatformIdFromUrl(url);
+  const title = firstText(SELECTORS.detailTitle) || titleFromPanel(document.body);
+  const company = firstText(SELECTORS.detailCompany) || companyFromCardOrPanel(null, document.body);
+  const salary_text = firstText(SELECTORS.detailSalary) || findSalaryNear(document.body);
+  const city = firstText(SELECTORS.detailCity) || cityFromCardOrPanel(null, document.body);
+  const jd = firstText(SELECTORS.detailJD) || "";
   const { salary_min, salary_max } = parseSalary(salary_text);
 
-  // Required fields for a usable detail scrape; missing → selector_missing
-  if (!platform_id || !title || !company) {
-    return { error_code: "selector_missing", message: "detail required fields missing" };
+  if (!platform_id && title) {
+    platform_id = `detail-${btoa(unescape(encodeURIComponent(title + "|" + company))).slice(0, 24)}`;
+  }
+
+  if (!platform_id || !title) {
+    return {
+      error_code: "selector_missing",
+      hard: true,
+      message: "detail required fields missing",
+    };
   }
 
   return {
     job: {
       platform_id,
       title,
-      company,
+      company: company || "未知公司",
       salary_text,
       salary_min,
       salary_max,
@@ -159,35 +352,40 @@ function scrapeDetailPage() {
 }
 
 function scrapeListPage() {
-  let cards = [];
-  for (const sel of SELECTORS.listCard) {
-    try {
-      cards = Array.from(document.querySelectorAll(sel));
-      if (cards.length) break;
-    } catch {
-      /* skip */
-    }
-  }
+  const cards = collectCards();
   if (!cards.length) {
-    return { error_code: "selector_missing", message: "list cards not found" };
+    return {
+      error_code: "selector_missing",
+      hard: false,
+      message: "列表卡片未找到：请打开职位搜索页并点选一个岗位后再采集",
+    };
   }
 
   const jobs = [];
-  for (const card of cards) {
-    const linkEl = firstEl(SELECTORS.listLink, card);
+  for (const card of cards.slice(0, 30)) {
+    const linkEl =
+      firstEl(SELECTORS.listLink, card) ||
+      card.querySelector("a[href*='job_detail'], a[href*='encryptJobId']");
     const href = linkEl?.href || "";
-    const platform_id = extractPlatformIdFromUrl(href) || extractPlatformIdFromUrl(card.getAttribute("data-jobid") || "");
-    const title = firstText(SELECTORS.listTitle, card);
+    let platform_id =
+      extractPlatformIdFromUrl(href) ||
+      card.getAttribute("data-jobid") ||
+      card.getAttribute("data-lid") ||
+      "";
+    const title = firstText(SELECTORS.listTitle, card) || textOf(linkEl);
     const company = firstText(SELECTORS.listCompany, card);
-    const salary_text = firstText(SELECTORS.listSalary, card);
+    const salary_text = firstText(SELECTORS.listSalary, card) || findSalaryNear(card);
     const city = firstText(SELECTORS.listCity, card);
-    if (!platform_id || !title) continue;
+    if (!title) continue;
+    if (!platform_id) {
+      platform_id = `list-${btoa(unescape(encodeURIComponent(title + "|" + company))).slice(0, 24)}`;
+    }
     const { salary_min, salary_max } = parseSalary(salary_text);
     jobs.push({
       ...emptyJob(),
       platform_id,
       title,
-      company,
+      company: company || "未知公司",
       salary_text,
       salary_min,
       salary_max,
@@ -198,12 +396,29 @@ function scrapeListPage() {
   }
 
   if (!jobs.length) {
-    return { error_code: "selector_missing", message: "list jobs unparseable" };
+    return {
+      error_code: "selector_missing",
+      hard: false,
+      message: "列表岗位解析失败",
+    };
   }
   return { jobs };
 }
 
 function scrapePage() {
+  if (isHomeOrUselessPage()) {
+    return {
+      error_code: "not_job_page",
+      message: "当前是首页。请先搜索职位，点开左侧某个岗位，再点「采集本页」",
+    };
+  }
+  // Split-view geek job page: scrape the currently selected job (preferred)
+  if (isGeekJobSearchPage()) {
+    const active = scrapeSplitViewActiveJob();
+    if (active.job || active.error_code === "not_job_page") return active;
+    // fall through only for soft selector issues — still return the soft error
+    return active;
+  }
   if (isDetailPage()) {
     return scrapeDetailPage();
   }
@@ -448,11 +663,15 @@ async function greetWithTemplate(template) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "PING") {
+    sendResponse({ ok: true });
+    return true;
+  }
   if (msg?.type === "SCRAPE_PAGE") {
     try {
       sendResponse(scrapePage());
     } catch (e) {
-      sendResponse({ error_code: "selector_missing", message: String(e) });
+      sendResponse({ error_code: "selector_missing", hard: false, message: String(e) });
     }
     return true;
   }
