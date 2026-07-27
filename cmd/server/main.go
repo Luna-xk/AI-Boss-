@@ -1,12 +1,29 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 
+	"aijianli/internal/api"
+	"aijianli/internal/circuit"
+	"aijianli/internal/llm"
+	"aijianli/internal/match"
+	"aijianli/internal/model"
+	"aijianli/internal/resume"
 	"aijianli/internal/store"
 )
+
+// fixedRanker is used when AIJIANLI_LLM_API_KEY is unset (local/dev).
+type fixedRanker struct{ score int }
+
+func (f fixedRanker) Rank(ctx context.Context, summary string, job model.Job) (int, []string, []string, error) {
+	_ = ctx
+	_ = summary
+	_ = job
+	return f.score, []string{"本地占位评分"}, []string{"未配置 LLM"}, nil
+}
 
 func main() {
 	s, err := store.Open("data/app.db")
@@ -18,11 +35,29 @@ func main() {
 		log.Fatal(err)
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
+	br := circuit.NewBreaker()
+	client := llm.NewFromEnv()
+	var summarizer resume.Summarizer = resume.StaticSummarizer{}
+	var ranker match.Ranker = fixedRanker{score: 80}
+	if client.APIKey != "" {
+		summarizer = resume.LLMSummarizer{Client: client}
+		ranker = match.LLMRanker{Client: client}
+	} else {
+		log.Println("AIJIANLI_LLM_API_KEY unset: static summarizer + fixed ranker")
+	}
+
+	pipe := &match.Pipeline{Store: s, Ranker: ranker}
+	a := api.New(api.Deps{
+		Store:      s,
+		Pipeline:   pipe,
+		Breaker:    br,
+		Summarizer: summarizer,
 	})
+
+	mux := http.NewServeMux()
+	a.Routes(mux)
+	mux.Handle("/", http.FileServer(http.Dir("web")))
+
 	addr := "127.0.0.1:8787"
 	fmt.Println("listening on", addr)
 	log.Fatal(http.ListenAndServe(addr, mux))
