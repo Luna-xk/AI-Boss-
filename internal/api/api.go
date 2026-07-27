@@ -44,6 +44,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.Handle("/api/profile/upload", a.cors(http.HandlerFunc(a.handleProfileUpload)))
 	mux.Handle("/api/profile", a.cors(http.HandlerFunc(a.handleProfileGet)))
 	mux.Handle("/api/jobs/ingest", a.cors(http.HandlerFunc(a.handleJobsIngest)))
+	mux.Handle("/api/jobs/ingest-batch", a.cors(http.HandlerFunc(a.handleJobsIngestBatch)))
 	mux.Handle("/api/matches/confirm", a.cors(http.HandlerFunc(a.handleMatchesConfirm)))
 	mux.Handle("/api/matches/skip", a.cors(http.HandlerFunc(a.handleMatchesSkip)))
 	mux.Handle("/api/matches", a.cors(http.HandlerFunc(a.handleMatchesList)))

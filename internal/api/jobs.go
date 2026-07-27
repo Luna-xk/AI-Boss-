@@ -34,6 +34,85 @@ func (a *API) handleJobsIngest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, m)
 }
 
+type ingestBatchReq struct {
+	Jobs []model.Job `json:"jobs"`
+}
+
+type ingestBatchItem struct {
+	PlatformID string            `json:"platform_id"`
+	OK         bool              `json:"ok"`
+	Error      string            `json:"error,omitempty"`
+	Code       string            `json:"code,omitempty"`
+	Match      *model.MatchResult `json:"match,omitempty"`
+}
+
+func (a *API) handleJobsIngestBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	var req ingestBatchReq
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	if a.pipeline == nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "pipeline not configured")
+		return
+	}
+	if len(req.Jobs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ingested": 0,
+			"total":    0,
+			"pending":  0,
+			"results":  []ingestBatchItem{},
+		})
+		return
+	}
+	// Cap one request to keep UI responsive
+	jobs := req.Jobs
+	if len(jobs) > 50 {
+		jobs = jobs[:50]
+	}
+
+	results := make([]ingestBatchItem, 0, len(jobs))
+	pending := 0
+	ingested := 0
+	for _, job := range jobs {
+		item := ingestBatchItem{PlatformID: job.PlatformID}
+		m, err := a.pipeline.Ingest(r.Context(), job)
+		if err != nil {
+			item.OK = false
+			item.Error = err.Error()
+			if errors.Is(err, match.ErrCollectLimit) {
+				item.Code = "collect_limit"
+			} else {
+				item.Code = "internal"
+			}
+			results = append(results, item)
+			if item.Code == "collect_limit" {
+				break
+			}
+			continue
+		}
+		item.OK = true
+		cp := m
+		item.Match = &cp
+		ingested++
+		if m.Status == model.StatusPendingConfirm {
+			pending++
+		}
+		results = append(results, item)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ingested": ingested,
+		"total":    len(jobs),
+		"pending":  pending,
+		"results":  results,
+	})
+}
+
 func (a *API) handleMatchesList(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")

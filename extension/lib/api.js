@@ -26,6 +26,13 @@ async function ingest(job) {
   return request("/api/jobs/ingest", { method: "POST", body: JSON.stringify(job) });
 }
 
+async function ingestBatch(jobs) {
+  return request("/api/jobs/ingest-batch", {
+    method: "POST",
+    body: JSON.stringify({ jobs }),
+  });
+}
+
 async function queueNext() {
   return request("/api/queue/next");
 }

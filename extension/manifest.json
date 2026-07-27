@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI简历 Boss 助手",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "在侧边栏匹配岗位、多选打招呼（本机半自动）",
   "permissions": ["storage", "activeTab", "scripting", "tabs", "sidePanel"],
   "host_permissions": [

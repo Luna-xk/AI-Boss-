@@ -94,7 +94,7 @@ async function ensureContentScript(tabId) {
     target: { tabId },
     files: ["content.js"],
   });
-  await sleep(200);
+  await sleep(50);
   await sendToContentRaw(tabId, { type: "PING" });
 }
 
@@ -103,12 +103,11 @@ async function sendToContent(tabId, message) {
   try {
     return await sendToContentRaw(tabId, message);
   } catch (e) {
-    // One more inject+retry for flaky SPA navigations
     await chrome.scripting.executeScript({
       target: { tabId },
       files: ["content.js"],
     });
-    await sleep(300);
+    await sleep(80);
     return sendToContentRaw(tabId, message);
   }
 }
@@ -238,30 +237,37 @@ async function scrapeCurrentPage(mode = "list") {
     return { ok: false, error_code: "empty", message: "no jobs parsed" };
   }
 
-  const results = [];
-  for (const job of jobs) {
-    try {
-      const r = await ingestOne(job);
-      results.push({
-        platform_id: job.platform_id,
-        ok: r.ok,
-        status: r.status,
-        body: r.body,
-      });
-    } catch (e) {
-      results.push({ platform_id: job.platform_id, ok: false, error: String(e) });
+  // One HTTP round-trip for the whole list (was N sequential ingest calls)
+  try {
+    const r = await ingestBatch(jobs);
+    if (!r.ok) {
+      const message = (r.body && (r.body.error || r.body.code)) || `ingest-batch ${r.status}`;
+      state.lastScrape = { ok: false, error_code: "ingest_failed", message };
+      return { ok: false, error_code: "ingest_failed", message };
     }
+    const body = r.body || {};
+    const ingested = Number(body.ingested) || 0;
+    const pending = Number(body.pending) || 0;
+    const total = Number(body.total) || jobs.length;
+    state.lastScrape = {
+      ok: ingested > 0,
+      ingested,
+      pending,
+      total,
+      results: body.results || [],
+    };
+    return {
+      ok: ingested > 0,
+      ingested,
+      pending,
+      total,
+      results: body.results || [],
+      circuit: { ...state.circuit },
+    };
+  } catch (e) {
+    state.lastScrape = { ok: false, error_code: "ingest_failed", message: String(e) };
+    return { ok: false, error_code: "ingest_failed", message: String(e) };
   }
-
-  const ingested = results.filter((x) => x.ok).length;
-  state.lastScrape = { ok: ingested > 0, ingested, total: jobs.length, results };
-  return {
-    ok: ingested > 0,
-    ingested,
-    total: jobs.length,
-    results,
-    circuit: { ...state.circuit },
-  };
 }
 
 async function refreshCircuitFromApi() {

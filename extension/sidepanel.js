@@ -136,7 +136,7 @@ async function runScrape(mode) {
     } else {
       showToast(
         jobsMsgEl,
-        `已上报 ${scrape.ingested}/${scrape.total} 条，正在刷新匹配…`,
+        `已上报 ${scrape.ingested}/${scrape.total} 条，待确认约 ${scrape.pending ?? "—"}`,
         "ok"
       );
     }
@@ -295,5 +295,5 @@ document.getElementById("btn-stats-refresh").addEventListener("click", loadStats
     if (document.getElementById("panel-jobs").classList.contains("active")) {
       await refreshMatches();
     }
-  }, 8000);
+  }, 2500);
 })();
