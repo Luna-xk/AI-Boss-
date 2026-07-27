@@ -76,9 +76,26 @@
       );
     }
 
-    function render() {
-      checkAll.checked = false;
+    function syncCheckAll() {
+      const rowChecks = document.querySelectorAll(".row-check");
+      checkAll.checked =
+        rowChecks.length > 0 &&
+        Array.from(rowChecks).every((el) => el.checked);
+    }
+
+    function restoreChecked(preservedIds) {
+      const preserved = new Set(preservedIds);
+      const visibleIds = new Set(matches.map((m) => m.id));
+      document.querySelectorAll(".row-check").forEach((el) => {
+        const id = Number(el.value);
+        el.checked = preserved.has(id) && visibleIds.has(id);
+      });
+      syncCheckAll();
+    }
+
+    function render(preservedIds) {
       if (!matches.length) {
+        checkAll.checked = false;
         rowsEl.innerHTML =
           '<tr><td colspan="7" class="muted">暂无待确认岗位</td></tr>';
         return;
@@ -106,13 +123,20 @@
           </tr>`;
         })
         .join("");
+      if (preservedIds && preservedIds.length) {
+        restoreChecked(preservedIds);
+      } else {
+        syncCheckAll();
+      }
     }
 
     async function refresh() {
+      const preservedIds = selectedIds();
       try {
+        await loadMinScore();
         matches = await api("/api/matches?status=pending_confirm");
         if (!Array.isArray(matches)) matches = [];
-        render();
+        render(preservedIds);
         setStatus(statusEl, `已加载 ${matches.length} 条 · MinScore=${minScore}`, false);
       } catch (e) {
         setStatus(statusEl, "加载失败: " + e.message, true);
@@ -137,11 +161,13 @@
 
     document.getElementById("btn-refresh").addEventListener("click", refresh);
 
-    document.getElementById("btn-select-min").addEventListener("click", () => {
+    document.getElementById("btn-select-min").addEventListener("click", async () => {
+      await loadMinScore();
       document.querySelectorAll(".row-check").forEach((el) => {
         const m = matches.find((x) => String(x.id) === el.value);
         el.checked = m && m.score >= minScore;
       });
+      syncCheckAll();
     });
 
     document.getElementById("btn-confirm").addEventListener("click", async () => {
