@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>设置 · AI简历 Boss 助手</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <nav class="nav">
+    <span class="brand">AI简历 Boss 助手</span>
+    <a href="/">待确认</a>
+    <a class="active" href="/settings.html">设置</a>
+    <a href="/report.html">日报</a>
+  </nav>
+
+  <main class="wrap">
+    <h1>搜索与投递设置</h1>
+    <p class="hint">字段对齐 SearchConfig；列表类字段用逗号分隔。</p>
+
+    <form id="config-form" class="form-grid">
+      <label>
+        城市 cities
+        <input type="text" name="cities" placeholder="上海, 杭州" />
+      </label>
+      <label>
+        薪资下限 salary_min (K)
+        <input type="number" name="salary_min" min="0" />
+      </label>
+      <label>
+        薪资上限 salary_max (K)
+        <input type="number" name="salary_max" min="0" />
+      </label>
+      <label>
+        关键词 keywords
+        <input type="text" name="keywords" placeholder="Go, 后端" />
+      </label>
+      <label>
+        排除关键词 exclude_keywords
+        <input type="text" name="exclude_keywords" />
+      </label>
+      <label>
+        排除公司 exclude_companies
+        <input type="text" name="exclude_companies" />
+      </label>
+      <label>
+        最低分 min_score
+        <input type="number" name="min_score" min="0" max="100" />
+      </label>
+      <label>
+        日采集上限 daily_collect_max
+        <input type="number" name="daily_collect_max" min="0" />
+      </label>
+      <label>
+        日投递上限 daily_apply_max
+        <input type="number" name="daily_apply_max" min="0" />
+      </label>
+      <label>
+        间隔最小秒 interval_min_sec
+        <input type="number" name="interval_min_sec" min="0" />
+      </label>
+      <label>
+        间隔最大秒 interval_max_sec
+        <input type="number" name="interval_max_sec" min="0" />
+      </label>
+      <label>
+        突发上限 burst_limit
+        <input type="number" name="burst_limit" min="0" />
+      </label>
+      <label>
+        年限上限 years_max（0=不限）
+        <input type="number" name="years_max" min="0" />
+      </label>
+      <label>
+        去重天数 dedup_days
+        <input type="number" name="dedup_days" min="0" />
+      </label>
+      <label class="check">
+        <input type="checkbox" name="allow_remote" />
+        允许远程 allow_remote
+      </label>
+      <label class="full">
+        打招呼模板 greeting_template
+        <textarea name="greeting_template" placeholder="你好，我对贵司岗位感兴趣…"></textarea>
+      </label>
+      <div class="full toolbar">
+        <button type="submit" class="primary">保存配置</button>
+        <span id="config-status" class="status"></span>
+      </div>
+    </form>
+
+    <h2>简历上传</h2>
+    <p class="hint">POST /api/profile/upload，字段名 file。支持 txt / md / docx 等。</p>
+    <form id="profile-form" class="form-grid">
+      <label class="full">
+        简历文件
+        <input type="file" name="file" required />
+      </label>
+      <div class="full">
+        <div class="muted" id="profile-info">当前简历：未加载</div>
+      </div>
+      <div class="full toolbar">
+        <button type="submit" class="primary">上传简历</button>
+        <span id="profile-status" class="status"></span>
+      </div>
+    </form>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    const form = document.getElementById("config-form");
+    const configStatus = document.getElementById("config-status");
+    const profileForm = document.getElementById("profile-form");
+    const profileStatus = document.getElementById("profile-status");
+    const profileInfo = document.getElementById("profile-info");
+
+    function fillConfig(cfg) {
+      if (!cfg) return;
+      form.cities.value = joinCSV(cfg.cities);
+      form.salary_min.value = cfg.salary_min ?? "";
+      form.salary_max.value = cfg.salary_max ?? "";
+      form.keywords.value = joinCSV(cfg.keywords);
+      form.exclude_keywords.value = joinCSV(cfg.exclude_keywords);
+      form.exclude_companies.value = joinCSV(cfg.exclude_companies);
+      form.min_score.value = cfg.min_score ?? "";
+      form.daily_collect_max.value = cfg.daily_collect_max ?? "";
+      form.daily_apply_max.value = cfg.daily_apply_max ?? "";
+      form.interval_min_sec.value = cfg.interval_min_sec ?? "";
+      form.interval_max_sec.value = cfg.interval_max_sec ?? "";
+      form.burst_limit.value = cfg.burst_limit ?? "";
+      form.years_max.value = cfg.years_max ?? "";
+      form.dedup_days.value = cfg.dedup_days ?? "";
+      form.allow_remote.checked = !!cfg.allow_remote;
+      form.greeting_template.value = cfg.greeting_template || "";
+    }
+
+    function readConfig() {
+      const num = (name) => {
+        const v = form[name].value;
+        return v === "" ? 0 : Number(v);
+      };
+      return {
+        cities: splitCSV(form.cities.value),
+        salary_min: num("salary_min"),
+        salary_max: num("salary_max"),
+        keywords: splitCSV(form.keywords.value),
+        exclude_keywords: splitCSV(form.exclude_keywords.value),
+        exclude_companies: splitCSV(form.exclude_companies.value),
+        min_score: num("min_score"),
+        daily_collect_max: num("daily_collect_max"),
+        daily_apply_max: num("daily_apply_max"),
+        interval_min_sec: num("interval_min_sec"),
+        interval_max_sec: num("interval_max_sec"),
+        burst_limit: num("burst_limit"),
+        greeting_template: form.greeting_template.value || "",
+        allow_remote: form.allow_remote.checked,
+        years_max: num("years_max"),
+        dedup_days: num("dedup_days"),
+      };
+    }
+
+    async function loadConfig() {
+      try {
+        const cfg = await api("/api/config");
+        fillConfig(cfg);
+        setStatus(configStatus, "已加载配置", false);
+      } catch (e) {
+        setStatus(configStatus, "加载失败: " + e.message, true);
+      }
+    }
+
+    async function loadProfile() {
+      try {
+        const p = await api("/api/profile");
+        profileInfo.textContent =
+          `当前简历：${p.raw_path || "—"} · 更新于 ${p.updated_at || "—"}`;
+      } catch (e) {
+        if (e.status === 404) {
+          profileInfo.textContent = "当前简历：尚未上传";
+        } else {
+          profileInfo.textContent = "当前简历：加载失败 (" + e.message + ")";
+        }
+      }
+    }
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      try {
+        const saved = await api("/api/config", {
+          method: "PUT",
+          body: readConfig(),
+        });
+        fillConfig(saved);
+        setStatus(configStatus, "配置已保存", false);
+      } catch (e) {
+        setStatus(configStatus, "保存失败: " + e.message, true);
+      }
+    });
+
+    profileForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fileInput = profileForm.file;
+      if (!fileInput.files || !fileInput.files[0]) {
+        setStatus(profileStatus, "请选择文件", true);
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", fileInput.files[0]);
+      try {
+        const p = await api("/api/profile/upload", {
+          method: "POST",
+          body: fd,
+        });
+        setStatus(profileStatus, "上传成功", false);
+        profileInfo.textContent =
+          `当前简历：${p.raw_path || "—"} · 更新于 ${p.updated_at || "—"}`;
+        fileInput.value = "";
+      } catch (e) {
+        setStatus(profileStatus, "上传失败: " + e.message, true);
+      }
+    });
+
+    loadConfig();
+    loadProfile();
+  </script>
+</body>
+</html>

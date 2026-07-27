@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>待确认 · AI简历 Boss 助手</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <nav class="nav">
+    <span class="brand">AI简历 Boss 助手</span>
+    <a class="active" href="/">待确认</a>
+    <a href="/settings.html">设置</a>
+    <a href="/report.html">日报</a>
+  </nav>
+
+  <main class="wrap">
+    <h1>待确认岗位</h1>
+    <p class="hint">来自匹配结果（pending_confirm）。勾选后可确认投递或忽略。</p>
+
+    <div class="toolbar">
+      <button type="button" id="btn-refresh">刷新</button>
+      <button type="button" id="btn-select-min">全选 ≥ MinScore</button>
+      <button type="button" class="primary" id="btn-confirm">确认投递</button>
+      <button type="button" class="danger" id="btn-skip">忽略</button>
+      <label class="muted">
+        <input type="checkbox" id="auto-poll" checked />
+        每 8 秒自动刷新
+      </label>
+      <span id="status" class="status"></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th><input type="checkbox" id="check-all" title="全选当前页" /></th>
+            <th>分数</th>
+            <th>岗位</th>
+            <th>公司</th>
+            <th>薪资</th>
+            <th>匹配点 / 风险点</th>
+            <th>链接</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td colspan="7" class="muted">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    let matches = [];
+    let minScore = 70;
+    let pollTimer = null;
+
+    const rowsEl = document.getElementById("rows");
+    const statusEl = document.getElementById("status");
+    const autoPoll = document.getElementById("auto-poll");
+    const checkAll = document.getElementById("check-all");
+
+    async function loadMinScore() {
+      try {
+        const cfg = await api("/api/config");
+        if (cfg && typeof cfg.min_score === "number") minScore = cfg.min_score;
+      } catch (_) {
+        /* keep default */
+      }
+    }
+
+    function selectedIds() {
+      return Array.from(document.querySelectorAll(".row-check:checked")).map(
+        (el) => Number(el.value)
+      );
+    }
+
+    function render() {
+      checkAll.checked = false;
+      if (!matches.length) {
+        rowsEl.innerHTML =
+          '<tr><td colspan="7" class="muted">暂无待确认岗位</td></tr>';
+        return;
+      }
+      rowsEl.innerHTML = matches
+        .map((m) => {
+          const job = m.job || {};
+          const title = escapeHtml(job.title || "—");
+          const company = escapeHtml(job.company || "—");
+          const salary = escapeHtml(job.salary_text || "—");
+          const pros = formatList(m.pros);
+          const risks = formatList(m.risks);
+          const link = job.url
+            ? `<a href="${escapeHtml(job.url)}" target="_blank" rel="noopener">打开</a>`
+            : "—";
+          return `<tr>
+            <td><input type="checkbox" class="row-check" value="${m.id}" /></td>
+            <td class="score">${escapeHtml(m.score)}</td>
+            <td>${title}</td>
+            <td>${company}</td>
+            <td>${salary}</td>
+            <td><div><strong>匹配</strong>：${pros}</div>
+                <div class="muted"><strong>风险</strong>：${risks}</div></td>
+            <td>${link}</td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    async function refresh() {
+      try {
+        matches = await api("/api/matches?status=pending_confirm");
+        if (!Array.isArray(matches)) matches = [];
+        render();
+        setStatus(statusEl, `已加载 ${matches.length} 条 · MinScore=${minScore}`, false);
+      } catch (e) {
+        setStatus(statusEl, "加载失败: " + e.message, true);
+      }
+    }
+
+    function setupPoll() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (autoPoll.checked) {
+        pollTimer = setInterval(refresh, 8000);
+      }
+    }
+
+    checkAll.addEventListener("change", () => {
+      document.querySelectorAll(".row-check").forEach((el) => {
+        el.checked = checkAll.checked;
+      });
+    });
+
+    document.getElementById("btn-refresh").addEventListener("click", refresh);
+
+    document.getElementById("btn-select-min").addEventListener("click", () => {
+      document.querySelectorAll(".row-check").forEach((el) => {
+        const m = matches.find((x) => String(x.id) === el.value);
+        el.checked = m && m.score >= minScore;
+      });
+    });
+
+    document.getElementById("btn-confirm").addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (!ids.length) {
+        setStatus(statusEl, "请先勾选岗位", true);
+        return;
+      }
+      try {
+        const r = await api("/api/matches/confirm", {
+          method: "POST",
+          body: { ids },
+        });
+        setStatus(statusEl, `已确认 ${r.updated || 0} 条`, false);
+        await refresh();
+      } catch (e) {
+        setStatus(statusEl, "确认失败: " + e.message, true);
+      }
+    });
+
+    document.getElementById("btn-skip").addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (!ids.length) {
+        setStatus(statusEl, "请先勾选岗位", true);
+        return;
+      }
+      try {
+        const r = await api("/api/matches/skip", {
+          method: "POST",
+          body: { ids },
+        });
+        setStatus(statusEl, `已忽略 ${r.updated || 0} 条`, false);
+        await refresh();
+      } catch (e) {
+        setStatus(statusEl, "忽略失败: " + e.message, true);
+      }
+    });
+
+    autoPoll.addEventListener("change", setupPoll);
+
+    (async () => {
+      await loadMinScore();
+      await refresh();
+      setupPoll();
+    })();
+  </script>
+</body>
+</html>

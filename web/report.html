@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>日报 · AI简历 Boss 助手</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <nav class="nav">
+    <span class="brand">AI简历 Boss 助手</span>
+    <a href="/">待确认</a>
+    <a href="/settings.html">设置</a>
+    <a class="active" href="/report.html">日报</a>
+  </nav>
+
+  <main class="wrap">
+    <h1>今日日报</h1>
+    <p class="hint" id="date-line">加载中…</p>
+
+    <div class="toolbar">
+      <button type="button" id="btn-refresh">刷新</button>
+      <button type="button" class="danger" id="btn-close-circuit">解除熔断</button>
+      <span id="circuit-badge" class="badge closed">熔断：未知</span>
+      <span id="status" class="status"></span>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <h2>熔断详情</h2>
+    <p id="circuit-detail" class="muted">—</p>
+  </main>
+
+  <script src="/app.js"></script>
+  <script>
+    const cardsEl = document.getElementById("cards");
+    const dateLine = document.getElementById("date-line");
+    const statusEl = document.getElementById("status");
+    const badge = document.getElementById("circuit-badge");
+    const circuitDetail = document.getElementById("circuit-detail");
+
+    const METRICS = [
+      ["collected", "采集"],
+      ["rule_rejected", "规则淘汰"],
+      ["pending_confirm", "待确认"],
+      ["confirmed", "已确认"],
+      ["greeted", "已打招呼"],
+      ["failed", "失败"],
+      ["skipped", "已忽略"],
+    ];
+
+    function renderReport(rep) {
+      dateLine.textContent = `日期：${rep.date || "—"}`;
+      cardsEl.innerHTML = METRICS.map(([key, label]) => {
+        const v = rep[key] ?? 0;
+        return `<div class="card"><div class="label">${label}</div><div class="value">${escapeHtml(v)}</div></div>`;
+      }).join("");
+
+      const open = !!rep.circuit_open;
+      badge.textContent = open ? "熔断：开启" : "熔断：关闭";
+      badge.className = "badge " + (open ? "open" : "closed");
+    }
+
+    async function loadCircuit() {
+      try {
+        const c = await api("/api/circuit");
+        const open = !!c.open;
+        badge.textContent = open ? "熔断：开启" : "熔断：关闭";
+        badge.className = "badge " + (open ? "open" : "closed");
+        circuitDetail.textContent = open
+          ? `当前开启，原因：${c.reason || "—"}`
+          : "当前关闭，可正常取队列投递。";
+      } catch (e) {
+        circuitDetail.textContent = "熔断状态加载失败: " + e.message;
+      }
+    }
+
+    async function refresh() {
+      try {
+        const rep = await api("/api/report/today");
+        renderReport(rep);
+        await loadCircuit();
+        setStatus(statusEl, "已刷新", false);
+      } catch (e) {
+        setStatus(statusEl, "加载失败: " + e.message, true);
+      }
+    }
+
+    document.getElementById("btn-refresh").addEventListener("click", refresh);
+
+    document.getElementById("btn-close-circuit").addEventListener("click", async () => {
+      try {
+        await api("/api/circuit/close", { method: "POST", body: {} });
+        setStatus(statusEl, "已解除熔断", false);
+        await refresh();
+      } catch (e) {
+        setStatus(statusEl, "解除失败: " + e.message, true);
+      }
+    });
+
+    refresh();
+  </script>
+</body>
+</html>
