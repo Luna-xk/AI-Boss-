@@ -133,6 +133,20 @@ func TestRuleFilterCityContains(t *testing.T) {
 	}
 }
 
+func TestRuleFilterEmptyCityRejected(t *testing.T) {
+	cfg := baseCfg()
+	cfg.Cities = []string{"北京"}
+	job := baseJob()
+	job.City = ""
+	ok, reason := match.RuleFilter(job, cfg)
+	if ok {
+		t.Fatal("want reject empty city when Cities is set")
+	}
+	if reason != "city" {
+		t.Fatalf("want reason city, got %q", reason)
+	}
+}
+
 func TestRuleFilterKeywordCaseInsensitive(t *testing.T) {
 	cfg := baseCfg()
 	cfg.Keywords = []string{"go"}

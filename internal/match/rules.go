@@ -39,12 +39,16 @@ func RuleFilter(job model.Job, cfg model.SearchConfig) (passed bool, reason stri
 }
 
 func cityOK(city string, cfg model.SearchConfig) bool {
-	cityLower := strings.ToLower(city)
-	if cfg.AllowRemote && strings.Contains(cityLower, strings.ToLower("远程")) {
+	cityLower := strings.ToLower(strings.TrimSpace(city))
+	if cfg.AllowRemote && strings.Contains(cityLower, "远程") {
 		return true
 	}
 	if len(cfg.Cities) == 0 {
 		return true
+	}
+	// Empty job city must not pass when Cities is set: strings.Contains("北京","") is true.
+	if cityLower == "" {
+		return false
 	}
 	for _, c := range cfg.Cities {
 		c = strings.TrimSpace(c)
@@ -52,7 +56,8 @@ func cityOK(city string, cfg model.SearchConfig) bool {
 			continue
 		}
 		cl := strings.ToLower(c)
-		if cityLower == cl || strings.Contains(cityLower, cl) || strings.Contains(cl, cityLower) {
+		// Exact or job city contains config city (job⊇config); no reverse contains.
+		if cityLower == cl || strings.Contains(cityLower, cl) {
 			return true
 		}
 	}
