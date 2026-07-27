@@ -194,6 +194,65 @@ func TestIngestConfirmNextResultGreeted(t *testing.T) {
 	}
 }
 
+func TestQueueResultAlreadyChatSkipped(t *testing.T) {
+	_, s, _, h := setupAPI(t)
+	pipe := &match.Pipeline{Store: s, Ranker: fakeRanker{score: 85}}
+	m, err := pipe.Ingest(context.Background(), qualifyingJob("boss-already-chat-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateMatchStatus([]int64{m.ID}, model.StatusPendingConfirm, model.StatusConfirmed); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := doJSON(t, h, http.MethodGet, "/api/queue/next", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("next status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	rr = doJSON(t, h, http.MethodPost, "/api/queue/result", map[string]any{
+		"match_id":   m.ID,
+		"ok":         true,
+		"error_code": "already_chat",
+		"message":    "already chatting",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("result status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["status"] != string(model.StatusSkipped) {
+		t.Fatalf("status=%v want skipped", result["status"])
+	}
+
+	rr = doJSON(t, h, http.MethodGet, "/api/matches?status=skipped", nil)
+	var list []model.MatchResult
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, x := range list {
+		if x.ID == m.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("skipped list missing id=%d: %+v", m.ID, list)
+	}
+
+	rr = doJSON(t, h, http.MethodGet, "/api/matches?status=greeted", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range list {
+		if x.ID == m.ID {
+			t.Fatalf("match id=%d should not be greeted", m.ID)
+		}
+	}
+}
+
 func TestQueueNextBeforeConfirmReturns404(t *testing.T) {
 	_, _, _, h := setupAPI(t)
 	rr := doJSON(t, h, http.MethodPost, "/api/jobs/ingest", qualifyingJob("boss-noconfirm-1"))

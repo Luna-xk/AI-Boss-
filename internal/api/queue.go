@@ -77,6 +77,9 @@ func (a *API) handleQueueResult(w http.ResponseWriter, r *http.Request) {
 	to := model.StatusFailed
 	if body.OK {
 		to = model.StatusGreeted
+		if body.ErrorCode == "already_chat" {
+			to = model.StatusSkipped
+		}
 		if a.breaker != nil {
 			a.breaker.RecordSuccess()
 		}

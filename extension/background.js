@@ -253,7 +253,8 @@ async function postResult(payload) {
 
 async function runExecuteLoop(shouldStop) {
   let greeted = 0;
-  state.lastExecute = { ok: true, greeted, message: "running" };
+  let skipped = 0;
+  state.lastExecute = { ok: true, greeted, skipped, message: "running" };
 
   while (!shouldStop()) {
     const circuit = await refreshCircuitFromApi();
@@ -261,6 +262,7 @@ async function runExecuteLoop(shouldStop) {
       state.lastExecute = {
         ok: false,
         greeted,
+        skipped,
         error_code: circuit.reason || "circuit",
         message: "circuit open",
       };
@@ -271,7 +273,7 @@ async function runExecuteLoop(shouldStop) {
     try {
       task = await fetchNext();
     } catch (e) {
-      state.lastExecute = { ok: false, greeted, error_code: "exception", message: String(e) };
+      state.lastExecute = { ok: false, greeted, skipped, error_code: "exception", message: String(e) };
       break;
     }
     if (!task) break;
@@ -306,7 +308,11 @@ async function runExecuteLoop(shouldStop) {
         message: res.message || "",
       });
 
-      if (res.ok) greeted += 1;
+      if (res.ok && res.error_code === "already_chat") {
+        skipped += 1;
+      } else if (res.ok) {
+        greeted += 1;
+      }
 
       await refreshCircuitFromApi();
 
@@ -314,6 +320,7 @@ async function runExecuteLoop(shouldStop) {
         state.lastExecute = {
           ok: false,
           greeted,
+          skipped,
           error_code: res.error_code,
           message: res.message || res.error_code,
         };
@@ -340,6 +347,7 @@ async function runExecuteLoop(shouldStop) {
       state.lastExecute = {
         ok: false,
         greeted,
+        skipped,
         error_code: "exception",
         message: String(e.message || e),
       };
@@ -347,9 +355,9 @@ async function runExecuteLoop(shouldStop) {
   }
 
   if (!state.lastExecute || state.lastExecute.message === "running") {
-    state.lastExecute = { ok: true, greeted, message: "stopped" };
+    state.lastExecute = { ok: true, greeted, skipped, message: "stopped" };
   } else {
-    state.lastExecute = { ...state.lastExecute, greeted };
+    state.lastExecute = { ...state.lastExecute, greeted, skipped };
   }
 }
 
