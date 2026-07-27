@@ -2,7 +2,10 @@ module aijianli
 
 go 1.25.0
 
-require modernc.org/sqlite v1.54.0
+require (
+	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
+	modernc.org/sqlite v1.54.0
+)
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
