@@ -248,18 +248,21 @@ async function scrapeCurrentPage(mode = "list") {
     const body = r.body || {};
     const ingested = Number(body.ingested) || 0;
     const pending = Number(body.pending) || 0;
+    const skipped = Number(body.skipped) || 0;
     const total = Number(body.total) || jobs.length;
     state.lastScrape = {
-      ok: ingested > 0,
+      ok: ingested > 0 || pending > 0,
       ingested,
       pending,
+      skipped,
       total,
       results: body.results || [],
     };
     return {
-      ok: ingested > 0,
+      ok: ingested > 0 || pending > 0,
       ingested,
       pending,
+      skipped,
       total,
       results: body.results || [],
       circuit: { ...state.circuit },

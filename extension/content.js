@@ -164,22 +164,79 @@ function findSelectedCard() {
 }
 
 function collectCards() {
-  for (const sel of SELECTORS.listCard) {
+  const selectors = [
+    ".job-card-wrapper",
+    ".job-list-box .job-card-box",
+    "li.job-card-box",
+    "li.job-card-wrapper",
+    ".job-card-box",
+    ".search-job-result .job-card-wrapper",
+    ".rec-job-list li",
+    "[class*='job-card-wrapper']",
+    "[class*='JobCardWrapper']",
+  ];
+  for (const sel of selectors) {
     try {
-      const cards = Array.from(document.querySelectorAll(sel));
+      const cards = Array.from(document.querySelectorAll(sel)).filter(isPlausibleCard);
+      if (cards.length >= 2) return cards;
+      if (cards.length === 1) {
+        // keep looking for a richer list; remember as weak fallback
+      }
+    } catch {
+      /* skip */
+    }
+  }
+
+  const out = [];
+  const seen = new Set();
+  const add = (el) => {
+    if (!el || seen.has(el) || !isPlausibleCard(el)) return;
+    seen.add(el);
+    out.push(el);
+  };
+
+  document.querySelectorAll("a[href*='job_detail'], a[href*='encryptJobId']").forEach((a) => {
+    add(
+      a.closest("li.job-card-wrapper, li.job-card-box, li") ||
+        a.closest("[class*='job-card']") ||
+        a.parentElement
+    );
+  });
+  document.querySelectorAll("[data-jobid], [data-job-id], [data-lid]").forEach((el) => {
+    add(el.closest("li") || el);
+  });
+
+  // Geek left rail: rows that contain a salary-like token
+  const roots = document.querySelectorAll(
+    ".job-list-container, .job-recommend-main, .search-job-result, #job-list, .job-list-box, [class*='job-list']"
+  );
+  roots.forEach((root) => {
+    Array.from(root.querySelectorAll("li, [role='listitem'], [class*='card']")).forEach(add);
+  });
+
+  if (out.length) return out;
+
+  // Last resort: single known selectors even if only 1
+  for (const sel of selectors) {
+    try {
+      const cards = Array.from(document.querySelectorAll(sel)).filter(isPlausibleCard);
       if (cards.length) return cards;
     } catch {
       /* skip */
     }
   }
-  // Broad fallback: anchors to job_detail
-  const links = Array.from(document.querySelectorAll("a[href*='job_detail']"));
-  const cards = [];
-  for (const a of links) {
-    const card = a.closest("li, div[class*='job'], div[class*='Job']") || a.parentElement;
-    if (card && !cards.includes(card)) cards.push(card);
-  }
-  return cards;
+  return out;
+}
+
+function isPlausibleCard(el) {
+  if (!el || el === document.body || el === document.documentElement) return false;
+  const t = textOf(el);
+  if (t.length < 6 || t.length > 1200) return false;
+  // Prefer cards that look like a job row (salary or 沟通/经验)
+  if (SALARY_RE.test(t)) return true;
+  if (/经验|学历|沟通/.test(t) && t.length < 400) return true;
+  if (el.querySelector?.("a[href*='job_detail'], [data-jobid]")) return true;
+  return false;
 }
 
 function titleFromPanel(panel) {
@@ -364,12 +421,13 @@ function scrapeListPage() {
     return {
       error_code: "selector_missing",
       hard: false,
-      message: "列表卡片未找到：请打开职位搜索页并点选一个岗位后再采集",
+      message: "列表卡片未找到：请打开职位搜索页并滚动加载后再采集",
     };
   }
 
   const jobs = [];
-  for (const card of cards.slice(0, 30)) {
+  const seen = new Set();
+  for (const card of cards.slice(0, 40)) {
     const linkEl =
       firstEl(SELECTORS.listLink, card) ||
       card.querySelector("a[href*='job_detail'], a[href*='encryptJobId']");
@@ -377,16 +435,47 @@ function scrapeListPage() {
     let platform_id =
       extractPlatformIdFromUrl(href) ||
       card.getAttribute("data-jobid") ||
+      card.getAttribute("data-job-id") ||
       card.getAttribute("data-lid") ||
       "";
-    const title = firstText(SELECTORS.listTitle, card) || textOf(linkEl);
-    const company = firstText(SELECTORS.listCompany, card);
+    let title = firstText(SELECTORS.listTitle, card) || textOf(linkEl);
+    if (!title) {
+      // First non-salary short line as title
+      const lines = textOf(card)
+        .split(/\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const line of lines.slice(0, 6)) {
+        if (SALARY_RE.test(line)) continue;
+        if (line.length >= 2 && line.length <= 40) {
+          title = line;
+          break;
+        }
+      }
+    }
+    let company = firstText(SELECTORS.listCompany, card);
+    // Avoid mistaking industry tag soup for company
+    if (company && (company.match(/\//g) || []).length >= 2) company = "";
+    if (!company) {
+      const lines = textOf(card).split(/\n/).map((s) => s.trim()).filter(Boolean);
+      for (const line of lines) {
+        if (line === title) continue;
+        if (SALARY_RE.test(line)) continue;
+        if (/工业互联网|电子商务|移动互联网|纯属/.test(line)) continue;
+        if (line.length >= 2 && line.length <= 30 && !/经验|学历|人$/.test(line)) {
+          company = line;
+          break;
+        }
+      }
+    }
     const salary_text = firstText(SELECTORS.listSalary, card) || findSalaryNear(card);
-    const city = firstText(SELECTORS.listCity, card);
+    const city = firstText(SELECTORS.listCity, card) || cityFromCardOrPanel(card, null);
     if (!title) continue;
     if (!platform_id) {
-      platform_id = `list-${btoa(unescape(encodeURIComponent(title + "|" + company))).slice(0, 24)}`;
+      platform_id = `list-${btoa(unescape(encodeURIComponent(title + "|" + company + "|" + salary_text))).slice(0, 24)}`;
     }
+    if (seen.has(platform_id)) continue;
+    seen.add(platform_id);
     const { salary_min, salary_max } = parseSalary(salary_text);
     jobs.push({
       ...emptyJob(),
@@ -397,7 +486,7 @@ function scrapeListPage() {
       salary_min,
       salary_max,
       city,
-      jd: "",
+      jd: textOf(card).slice(0, 500),
       url: href || location.href,
     });
   }

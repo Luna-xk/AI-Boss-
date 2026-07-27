@@ -134,11 +134,14 @@ async function runScrape(mode) {
     if (!scrape.ok) {
       showToast(jobsMsgEl, scrape.message || scrape.error_code || "采集失败", "err");
     } else {
-      showToast(
-        jobsMsgEl,
-        `已上报 ${scrape.ingested}/${scrape.total} 条，待确认约 ${scrape.pending ?? "—"}`,
-        "ok"
-      );
+      const pending = scrape.pending ?? 0;
+      const skipped = scrape.skipped ?? 0;
+      let tip = `采集 ${scrape.ingested}/${scrape.total}：待确认 ${pending}`;
+      if (skipped) tip += `，跳过 ${skipped}（规则未过或已处理过）`;
+      if (pending === 0 && scrape.ingested > 0) {
+        tip += "。列表只显示「待确认」；请检查城市/关键词，或勾选「允许远程」";
+      }
+      showToast(jobsMsgEl, tip, pending > 0 ? "ok" : "err");
     }
     await refreshMatches();
   } catch (e) {

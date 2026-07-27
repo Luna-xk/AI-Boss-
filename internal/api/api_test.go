@@ -413,6 +413,30 @@ func TestMatchesSkip(t *testing.T) {
 	}
 }
 
+func TestJobsIngestBatch(t *testing.T) {
+	_, _, _, h := setupAPI(t)
+	rr := doJSON(t, h, http.MethodPost, "/api/jobs/ingest-batch", map[string]any{
+		"jobs": []model.Job{
+			qualifyingJob("boss-batch-1"),
+			qualifyingJob("boss-batch-2"),
+			qualifyingJob("boss-batch-3"),
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("batch=%d %s", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if int(body["ingested"].(float64)) != 3 {
+		t.Fatalf("ingested=%v want 3 body=%v", body["ingested"], body)
+	}
+	if int(body["pending"].(float64)) < 1 {
+		t.Fatalf("pending=%v", body["pending"])
+	}
+}
+
 func TestCircuitOpenCloseAndReport(t *testing.T) {
 	_, _, _, h := setupAPI(t)
 

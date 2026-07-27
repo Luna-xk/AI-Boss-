@@ -53,6 +53,10 @@ func (p *Pipeline) Ingest(ctx context.Context, job model.Job) (model.MatchResult
 			ErrorCode: "dedup",
 			Message:   fmt.Sprintf("platform_id=%s status=%s", job.PlatformID, existing.Status),
 		})
+		// Still in pipeline — return existing row so UI pending count stays meaningful
+		if existing.Status == model.StatusPendingConfirm || existing.Status == model.StatusConfirmed || existing.Status == model.StatusExecuting {
+			return existing, nil
+		}
 		return model.MatchResult{
 			JobID:      existing.JobID,
 			RulePassed: existing.RulePassed,

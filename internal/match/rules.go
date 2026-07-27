@@ -40,19 +40,29 @@ func RuleFilter(job model.Job, cfg model.SearchConfig) (passed bool, reason stri
 
 func cityOK(city string, cfg model.SearchConfig) bool {
 	cityLower := strings.ToLower(strings.TrimSpace(city))
-	if cfg.AllowRemote && strings.Contains(cityLower, "远程") {
+	if cfg.AllowRemote && (strings.Contains(cityLower, "远程") || strings.Contains(cityLower, "remote")) {
 		return true
 	}
 	if len(cfg.Cities) == 0 {
 		return true
 	}
+	// 「全国」表示不限制城市
+	for _, c := range cfg.Cities {
+		if strings.TrimSpace(c) == "全国" {
+			return true
+		}
+	}
 	// Empty job city must not pass when Cities is set: strings.Contains("北京","") is true.
 	if cityLower == "" {
+		// Remote-friendly titles often leave city blank on list cards
+		if cfg.AllowRemote {
+			return true
+		}
 		return false
 	}
 	for _, c := range cfg.Cities {
 		c = strings.TrimSpace(c)
-		if c == "" {
+		if c == "" || c == "全国" {
 			continue
 		}
 		cl := strings.ToLower(c)

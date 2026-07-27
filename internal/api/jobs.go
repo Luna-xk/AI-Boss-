@@ -77,6 +77,7 @@ func (a *API) handleJobsIngestBatch(w http.ResponseWriter, r *http.Request) {
 
 	results := make([]ingestBatchItem, 0, len(jobs))
 	pending := 0
+	skipped := 0
 	ingested := 0
 	for _, job := range jobs {
 		item := ingestBatchItem{PlatformID: job.PlatformID}
@@ -99,8 +100,11 @@ func (a *API) handleJobsIngestBatch(w http.ResponseWriter, r *http.Request) {
 		cp := m
 		item.Match = &cp
 		ingested++
-		if m.Status == model.StatusPendingConfirm {
+		switch m.Status {
+		case model.StatusPendingConfirm:
 			pending++
+		case model.StatusSkipped:
+			skipped++
 		}
 		results = append(results, item)
 	}
@@ -109,6 +113,7 @@ func (a *API) handleJobsIngestBatch(w http.ResponseWriter, r *http.Request) {
 		"ingested": ingested,
 		"total":    len(jobs),
 		"pending":  pending,
+		"skipped":  skipped,
 		"results":  results,
 	})
 }
