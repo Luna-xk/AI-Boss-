@@ -6,9 +6,12 @@ const state = {
   executing: false,
   circuit: { open: false, reason: "" },
   lastScrape: null,
+  lastExecute: null,
+  executeTabId: null,
 };
 
 const HEALTH_INTERVAL_MS = 5000;
+const RISK_STOP_CODES = ["captcha", "rate_limit", "login_required", "selector_missing"];
 
 async function refreshBackendStatus() {
   try {
@@ -38,7 +41,18 @@ function getPublicStatus() {
     executing: state.executing,
     circuit: { ...state.circuit },
     lastScrape: state.lastScrape,
+    lastExecute: state.lastExecute,
   };
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function randomBetween(minSec, maxSec) {
+  const min = Math.max(0, Number(minSec) || 0);
+  const max = Math.max(min, Number(maxSec) || min);
+  return min + Math.random() * (max - min);
 }
 
 function activeZhipinTab() {
@@ -68,6 +82,76 @@ function sendToContent(tabId, message) {
       resolve(resp);
     });
   });
+}
+
+function waitTabComplete(tabId, timeoutMs = 25000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve(tabId);
+    };
+    const listener = (id, info) => {
+      if (id === tabId && info.status === "complete") finish();
+    };
+    chrome.tabs.onUpdated.addListener(listener);
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError) {
+        finish();
+        return;
+      }
+      if (tab?.status === "complete") finish();
+    });
+    setTimeout(finish, timeoutMs);
+  });
+}
+
+async function openJobTab(url) {
+  if (!url) throw new Error("missing job url");
+
+  if (state.executeTabId != null) {
+    try {
+      await new Promise((resolve, reject) => {
+        chrome.tabs.get(state.executeTabId, (tab) => {
+          if (chrome.runtime.lastError || !tab) {
+            reject(new Error("tab gone"));
+            return;
+          }
+          resolve(tab);
+        });
+      });
+      await new Promise((resolve, reject) => {
+        chrome.tabs.update(state.executeTabId, { url, active: true }, (tab) => {
+          if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message));
+            return;
+          }
+          resolve(tab);
+        });
+      });
+      await waitTabComplete(state.executeTabId);
+      await sleep(900);
+      return state.executeTabId;
+    } catch {
+      state.executeTabId = null;
+    }
+  }
+
+  const tabId = await new Promise((resolve, reject) => {
+    chrome.tabs.create({ url, active: true }, (tab) => {
+      if (chrome.runtime.lastError || !tab?.id) {
+        reject(new Error(chrome.runtime.lastError?.message || "tabs.create failed"));
+        return;
+      }
+      resolve(tab.id);
+    });
+  });
+  state.executeTabId = tabId;
+  await waitTabComplete(tabId);
+  await sleep(900);
+  return tabId;
 }
 
 async function ingestOne(job) {
@@ -136,6 +220,157 @@ async function scrapeCurrentPage() {
   };
 }
 
+async function refreshCircuitFromApi() {
+  try {
+    const { ok, body } = await getCircuit();
+    if (ok && body) {
+      state.circuit = { open: !!body.open, reason: body.reason || "" };
+    }
+  } catch {
+    /* keep */
+  }
+  return state.circuit;
+}
+
+/** Confirmed tasks only — via GET /api/queue/next. Never invent local queue. */
+async function fetchNext() {
+  const r = await queueNext();
+  if (r.status === 404) return null;
+  if (r.status === 423) {
+    const code = (r.body && (r.body.code || r.body.reason)) || "circuit";
+    state.circuit = { open: true, reason: code };
+    return null;
+  }
+  if (!r.ok) {
+    throw new Error((r.body && (r.body.error || r.body.code)) || `queue/next ${r.status}`);
+  }
+  return r.body;
+}
+
+async function postResult(payload) {
+  return queueResult(payload);
+}
+
+async function runExecuteLoop(shouldStop) {
+  let greeted = 0;
+  state.lastExecute = { ok: true, greeted, message: "running" };
+
+  while (!shouldStop()) {
+    const circuit = await refreshCircuitFromApi();
+    if (circuit.open) {
+      state.lastExecute = {
+        ok: false,
+        greeted,
+        error_code: circuit.reason || "circuit",
+        message: "circuit open",
+      };
+      break;
+    }
+
+    let task;
+    try {
+      task = await fetchNext();
+    } catch (e) {
+      state.lastExecute = { ok: false, greeted, error_code: "exception", message: String(e) };
+      break;
+    }
+    if (!task) break;
+
+    const matchId = task.id;
+    const jobUrl = task.job && task.job.url;
+    try {
+      const tabId = await openJobTab(jobUrl);
+      let res;
+      try {
+        res = await sendToContent(tabId, {
+          type: "GREET",
+          template: task.greeting_template,
+        });
+      } catch (e) {
+        // Content may not be ready after navigation — brief retry
+        await sleep(1200);
+        res = await sendToContent(tabId, {
+          type: "GREET",
+          template: task.greeting_template,
+        });
+      }
+
+      if (!res) {
+        res = { ok: false, error_code: "exception", message: "no GREET response" };
+      }
+
+      await postResult({
+        match_id: matchId,
+        ok: !!res.ok,
+        error_code: res.error_code || "",
+        message: res.message || "",
+      });
+
+      if (res.ok) greeted += 1;
+
+      await refreshCircuitFromApi();
+
+      if (RISK_STOP_CODES.includes(res.error_code)) {
+        state.lastExecute = {
+          ok: false,
+          greeted,
+          error_code: res.error_code,
+          message: res.message || res.error_code,
+        };
+        break;
+      }
+
+      const waitMs = randomBetween(task.interval_min_sec, task.interval_max_sec) * 1000;
+      const end = Date.now() + waitMs;
+      while (Date.now() < end) {
+        if (shouldStop()) break;
+        await sleep(Math.min(500, end - Date.now()));
+      }
+    } catch (e) {
+      try {
+        await postResult({
+          match_id: matchId,
+          ok: false,
+          error_code: "exception",
+          message: String(e.message || e),
+        });
+      } catch {
+        /* best effort */
+      }
+      state.lastExecute = {
+        ok: false,
+        greeted,
+        error_code: "exception",
+        message: String(e.message || e),
+      };
+    }
+  }
+
+  if (!state.lastExecute || state.lastExecute.message === "running") {
+    state.lastExecute = { ok: true, greeted, message: "stopped" };
+  } else {
+    state.lastExecute = { ...state.lastExecute, greeted };
+  }
+}
+
+function startExecute() {
+  if (state.executing) return getPublicStatus();
+  state.executing = true;
+  runExecuteLoop(() => !state.executing)
+    .catch((e) => {
+      state.lastExecute = { ok: false, error_code: "exception", message: String(e) };
+    })
+    .finally(() => {
+      state.executing = false;
+    });
+  return getPublicStatus();
+}
+
+function stopExecute() {
+  state.executing = false;
+  return getPublicStatus();
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     switch (msg?.type) {
@@ -166,12 +401,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       }
       case "START_EXECUTE":
-        state.executing = true;
-        sendResponse(getPublicStatus());
+        sendResponse(startExecute());
         break;
       case "STOP_EXECUTE":
-        state.executing = false;
-        sendResponse(getPublicStatus());
+        sendResponse(stopExecute());
         break;
       case "HEALTHZ":
         sendResponse({ ok: await healthz() });

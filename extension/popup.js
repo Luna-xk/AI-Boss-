@@ -91,12 +91,27 @@ btnScrapePage.addEventListener("click", async () => {
     formatScrapeResult(status.scrape);
   } catch (e) {
     setScrapeMsg(String(e.message || e), "err");
+  } finally {
+    // Restore button enabled state even when catch skipped render
+    try {
+      await refresh();
+    } catch {
+      btnScrapePage.disabled = false;
+    }
   }
 });
 
 btnStartScrape.addEventListener("click", async () => render(await send("START_SCRAPE")));
 btnStopScrape.addEventListener("click", async () => render(await send("STOP_SCRAPE")));
-btnStartExecute.addEventListener("click", async () => render(await send("START_EXECUTE")));
-btnStopExecute.addEventListener("click", async () => render(await send("STOP_EXECUTE")));
+btnStartExecute.addEventListener("click", async () => {
+  setScrapeMsg("执行中…");
+  const status = await send("START_EXECUTE");
+  render(status);
+});
+btnStopExecute.addEventListener("click", async () => {
+  const status = await send("STOP_EXECUTE");
+  render(status);
+  setScrapeMsg("已暂停执行");
+});
 
 refresh();

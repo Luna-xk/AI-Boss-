@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI简历 Boss 助手",
   "version": "0.1.0",
-  "permissions": ["storage", "activeTab", "scripting"],
+  "permissions": ["storage", "activeTab", "scripting", "tabs"],
   "host_permissions": [
     "http://127.0.0.1:8787/*",
     "*://*.zhipin.com/*"

@@ -1,7 +1,8 @@
-// Boss zhipin.com scrape selectors — last reviewed: 2026-07-27
+// Boss zhipin.com scrape + greet selectors — last reviewed: 2026-07-27
 // Assumptions (cannot load real Boss DOM in CI): detail page uses classic
 // job_detail layout and/or geek job-detail SPA markers documented below.
-// If Boss redesigns classes, bump the date comment and update SELECTORS.
+// GREET assumes「立即沟通」CTA + chat textarea/send on the same or overlay UI.
+// If Boss redesigns classes, bump the date comment and update SELECTORS / GREET_SELECTORS.
 const SELECTORS = {
   // Detail page — prefer first match among candidates
   detailTitle: [
@@ -209,6 +210,243 @@ function scrapePage() {
   return scrapeListPage();
 }
 
+// --- GREET (only when background supplies a confirmed queue task) ---
+// Assumptions last reviewed: 2026-07-27. Boss may redesign; bump date + SELECTORS.
+
+const GREET_SELECTORS = {
+  captcha: [
+    ".geetest_panel",
+    ".geetest_holder",
+    "#captcha",
+    ".verify-wrap",
+    ".slider-verify",
+    ".captcha-wrap",
+    "[class*='Captcha']",
+    "[class*='geetest']",
+  ],
+  loginWall: [
+    ".sign-form",
+    ".login-dialog",
+    ".login-box",
+    ".passport-login",
+    "[class*='LoginDialog']",
+    "a[ka='header-login']",
+  ],
+  // Primary CTA on job detail
+  startChat: [
+    "a.btn-startchat",
+    "a.btn-start-chat",
+    ".btn-startchat",
+    ".job-detail .btn-container a.btn",
+    "a[ka*='job_detail_chat']",
+    "a[ka*='start_chat']",
+    "button.btn-startchat",
+    "[class*='StartChat']",
+  ],
+  chatInput: [
+    ".chat-input textarea",
+    ".chat-dialog textarea",
+    ".boss-chat-editor textarea",
+    "#chat-input",
+    "textarea.input",
+    ".input-area textarea",
+    "div.chat-input [contenteditable='true']",
+    "[class*='ChatInput'] textarea",
+    "[contenteditable='true'][role='textbox']",
+  ],
+  sendBtn: [
+    ".btn-send",
+    "button.btn-send",
+    ".chat-op .btn-send",
+    ".submit-btn",
+    "button[class*='Send']",
+    "div.btn-send",
+  ],
+};
+
+const START_CHAT_TEXTS = ["立即沟通", "打招呼", "继续沟通"];
+const ALREADY_CHAT_TEXTS = ["继续沟通", "已沟通", "沟通中"];
+const RATE_LIMIT_TEXTS = ["操作过于频繁", "访问过于频繁", "请稍后再试", "频率过快"];
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function pageTextSample() {
+  return (document.body?.innerText || "").slice(0, 4000);
+}
+
+function detectCaptcha() {
+  if (firstEl(GREET_SELECTORS.captcha)) return true;
+  const t = pageTextSample();
+  return /请完成验证|滑动验证|安全验证|人机验证/.test(t);
+}
+
+function detectLoginWall() {
+  if (firstEl(GREET_SELECTORS.loginWall)) {
+    const t = pageTextSample();
+    if (/登录|扫码|验证码登录|手机号登录/.test(t)) return true;
+  }
+  const t = pageTextSample();
+  return /请先登录|登录后查看|扫码登录后/.test(t);
+}
+
+function detectRateLimit() {
+  return RATE_LIMIT_TEXTS.some((s) => pageTextSample().includes(s));
+}
+
+function findByText(candidates, texts) {
+  for (const sel of candidates) {
+    let nodes = [];
+    try {
+      nodes = Array.from(document.querySelectorAll(sel));
+    } catch {
+      continue;
+    }
+    for (const el of nodes) {
+      const t = textOf(el);
+      if (texts.some((x) => t.includes(x))) return el;
+    }
+  }
+  // Fallback: scan buttons/links by visible text
+  const clickables = Array.from(
+    document.querySelectorAll("a, button, span.btn, div.btn")
+  );
+  for (const el of clickables) {
+    const t = textOf(el);
+    if (texts.some((x) => t === x || t.includes(x))) return el;
+  }
+  return null;
+}
+
+function isAlreadyChat() {
+  const btn = findByText(GREET_SELECTORS.startChat, ALREADY_CHAT_TEXTS);
+  if (btn) {
+    const t = textOf(btn);
+    // 「继续沟通」means already chatting; 「立即沟通」does not
+    if (t.includes("立即沟通")) return false;
+    return ALREADY_CHAT_TEXTS.some((x) => t.includes(x));
+  }
+  const sample = pageTextSample();
+  return /已向BOSS发过打招呼|已经沟通过|你们已经是好友/.test(sample);
+}
+
+function setNativeValue(el, value) {
+  if (!el) return;
+  if (el.isContentEditable || el.getAttribute("contenteditable") === "true") {
+    el.focus();
+    el.textContent = value;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
+    return;
+  }
+  const proto = Object.getPrototypeOf(el);
+  const desc = Object.getOwnPropertyDescriptor(proto, "value");
+  if (desc?.set) desc.set.call(el, value);
+  else el.value = value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+async function waitFor(fn, timeoutMs = 8000, stepMs = 200) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await sleep(stepMs);
+  }
+  return null;
+}
+
+async function greetWithTemplate(template) {
+  if (!template || !String(template).trim()) {
+    return { ok: false, error_code: "exception", message: "empty greeting template" };
+  }
+
+  // Guardrails only — never decide “whether to apply” locally
+  if (detectCaptcha()) {
+    return { ok: false, error_code: "captcha", message: "captcha detected" };
+  }
+  if (detectLoginWall()) {
+    return { ok: false, error_code: "login_required", message: "login wall detected" };
+  }
+  if (detectRateLimit()) {
+    return { ok: false, error_code: "rate_limit", message: "rate limit text detected" };
+  }
+
+  if (isAlreadyChat()) {
+    return { ok: true, error_code: "already_chat", message: "already chatting" };
+  }
+
+  const startBtn = findByText(GREET_SELECTORS.startChat, START_CHAT_TEXTS);
+  if (!startBtn) {
+    return {
+      ok: false,
+      error_code: "selector_missing",
+      message: "start-chat button not found",
+    };
+  }
+
+  const startText = textOf(startBtn);
+  if (ALREADY_CHAT_TEXTS.some((x) => startText.includes(x)) && !startText.includes("立即沟通")) {
+    return { ok: true, error_code: "already_chat", message: startText };
+  }
+
+  startBtn.click();
+  await sleep(600);
+
+  if (detectCaptcha()) {
+    return { ok: false, error_code: "captcha", message: "captcha after start-chat" };
+  }
+  if (detectLoginWall()) {
+    return { ok: false, error_code: "login_required", message: "login after start-chat" };
+  }
+  if (detectRateLimit()) {
+    return { ok: false, error_code: "rate_limit", message: "rate limit after start-chat" };
+  }
+
+  // Some flows only open chat without needing a message (already_chat toast)
+  if (isAlreadyChat() && !firstEl(GREET_SELECTORS.chatInput)) {
+    return { ok: true, error_code: "already_chat", message: "already chatting after click" };
+  }
+
+  const input = await waitFor(() => firstEl(GREET_SELECTORS.chatInput), 10000);
+  if (!input) {
+    return {
+      ok: false,
+      error_code: "selector_missing",
+      message: "chat input not found",
+    };
+  }
+
+  setNativeValue(input, String(template));
+  await sleep(200);
+
+  let sendBtn = firstEl(GREET_SELECTORS.sendBtn);
+  if (!sendBtn) {
+    sendBtn = findByText(GREET_SELECTORS.sendBtn, ["发送"]);
+  }
+  if (!sendBtn) {
+    // Try Enter key as fallback
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })
+    );
+    await sleep(400);
+    return { ok: true, message: "sent via enter" };
+  }
+
+  sendBtn.click();
+  await sleep(400);
+
+  if (detectCaptcha()) {
+    return { ok: false, error_code: "captcha", message: "captcha after send" };
+  }
+  if (detectRateLimit()) {
+    return { ok: false, error_code: "rate_limit", message: "rate limit after send" };
+  }
+
+  return { ok: true };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "SCRAPE_PAGE") {
     try {
@@ -216,6 +454,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     } catch (e) {
       sendResponse({ error_code: "selector_missing", message: String(e) });
     }
+    return true;
+  }
+  if (msg?.type === "GREET") {
+    // Driven only by background after GET /api/queue/next — no local queue
+    (async () => {
+      try {
+        sendResponse(await greetWithTemplate(msg.template));
+      } catch (e) {
+        sendResponse({ ok: false, error_code: "exception", message: String(e) });
+      }
+    })();
     return true;
   }
   return false;
