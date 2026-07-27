@@ -81,8 +81,8 @@ AIJIANLI_LLM_FAKE=1 go run ./cmd/server &
 
 ### 4.2 采集岗位
 
-1. 打开 Boss 岗位列表或详情页（扩展 `manifest.json` 已匹配 `*.zhipin.com`）。
-2. 点击扩展图标 → **采集本页**（单次）或 **开始采集** / **停止采集**（列表页轮询）。
+1. 打开 Boss **岗位详情页**（扩展 `manifest.json` 已匹配 `*.zhipin.com`）。
+2. 点击扩展图标 → **采集本页**（单次上报当前详情）。Phase 1 **不支持**列表页连续轮询；请逐个打开详情后点采集。
 3. 扩展将岗位标题、公司、城市、薪资、JD、URL 等 `POST` 到 `/api/jobs/ingest`。
 4. 后端执行规则硬筛 + LLM 精排（或 `AIJIANLI_LLM_FAKE=1` 占位 80 分）→ 合格项进入 **待确认**。
 
@@ -121,8 +121,11 @@ AIJIANLI_LLM_FAKE=1 go run ./cmd/server &
 **人工处理后恢复：**
 
 1. 在 Boss 页面完成验证 / 重新登录 / 确认页面正常。
-2. 控制台或 API 解除熔断：`POST /api/circuit/close`（Web 日报页亦可操作，若已接入）。
-3. 扩展 popup 再次 **开始执行**，从已确认队列继续。
+2. 控制台或 API 解除熔断：`POST /api/circuit/close`（Web 日报页亦可操作）。
+3. 若任务卡在 **执行中**，日报页点 **重置执行中**（`POST /api/queue/reset-executing`）将 `executing` → `confirmed`。
+4. 扩展 popup 再次 **开始执行**，从已确认队列继续。
+
+`GET /api/queue/next` 在今日已打招呼数 ≥ `daily_apply_max` 时返回 **429**（`code=apply_limit`）。`burst_limit` 由扩展间隔睡眠间接遵守，next 响应中亦回传该字段。
 
 查询熔断状态：`GET /api/circuit` → `{"open":true,"reason":"captcha"}`。
 
@@ -140,8 +143,9 @@ AIJIANLI_LLM_FAKE=1 go run ./cmd/server &
 | GET | `/api/matches?status=` | 按状态列出匹配 |
 | POST | `/api/matches/confirm` | 确认投递 |
 | POST | `/api/matches/skip` | 忽略 |
-| GET | `/api/queue/next` | 取下一条已确认任务 |
+| GET | `/api/queue/next` | 取下一条已确认任务（达日上限则 429） |
 | POST | `/api/queue/result` | 回报执行结果 |
+| POST | `/api/queue/reset-executing` | 卡住的 executing → confirmed |
 | GET | `/api/circuit` | 熔断状态 |
 | POST | `/api/circuit/open` | 打开熔断 |
 | POST | `/api/circuit/close` | 关闭熔断 |

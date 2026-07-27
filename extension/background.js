@@ -2,7 +2,6 @@ importScripts("lib/api.js");
 
 const state = {
   backendOnline: false,
-  scraping: false,
   executing: false,
   circuit: { open: false, reason: "" },
   lastScrape: null,
@@ -37,7 +36,6 @@ async function refreshBackendStatus() {
 function getPublicStatus() {
   return {
     backendOnline: state.backendOnline,
-    scraping: state.scraping,
     executing: state.executing,
     circuit: { ...state.circuit },
     lastScrape: state.lastScrape,
@@ -241,6 +239,16 @@ async function fetchNext() {
     state.circuit = { open: true, reason: code };
     return null;
   }
+  if (r.status === 429) {
+    // DailyApplyMax hard stop — leave confirmed items in queue for tomorrow.
+    state.lastExecute = {
+      ...(state.lastExecute || {}),
+      ok: true,
+      error_code: "apply_limit",
+      message: (r.body && r.body.error) || "daily apply max reached",
+    };
+    return null;
+  }
   if (!r.ok) {
     throw new Error((r.body && (r.body.error || r.body.code)) || `queue/next ${r.status}`);
   }
@@ -384,14 +392,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     switch (msg?.type) {
       case "GET_STATUS":
         sendResponse(await refreshBackendStatus());
-        break;
-      case "START_SCRAPE":
-        state.scraping = true;
-        sendResponse(getPublicStatus());
-        break;
-      case "STOP_SCRAPE":
-        state.scraping = false;
-        sendResponse(getPublicStatus());
         break;
       case "SCRAPE_CURRENT_PAGE": {
         try {

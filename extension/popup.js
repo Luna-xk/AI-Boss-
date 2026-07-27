@@ -2,8 +2,6 @@ const backendEl = document.getElementById("backend-status");
 const circuitEl = document.getElementById("circuit-status");
 const scrapeMsgEl = document.getElementById("scrape-msg");
 const btnScrapePage = document.getElementById("btn-scrape-page");
-const btnStartScrape = document.getElementById("btn-start-scrape");
-const btnStopScrape = document.getElementById("btn-stop-scrape");
 const btnStartExecute = document.getElementById("btn-start-execute");
 const btnStopExecute = document.getElementById("btn-stop-execute");
 
@@ -14,6 +12,7 @@ const REASON_LABELS = {
   selector_missing: "选择器失效",
   consecutive_failures: "连续失败",
   manual: "手动",
+  apply_limit: "日投递上限",
 };
 
 function send(type, extra = {}) {
@@ -46,8 +45,6 @@ function render(status) {
 
   const disabled = !online || c.open;
   btnScrapePage.disabled = disabled;
-  btnStartScrape.disabled = disabled || status.scraping;
-  btnStopScrape.disabled = !status.scraping;
   btnStartExecute.disabled = disabled || status.executing;
   btnStopExecute.disabled = !status.executing;
 }
@@ -101,8 +98,6 @@ btnScrapePage.addEventListener("click", async () => {
   }
 });
 
-btnStartScrape.addEventListener("click", async () => render(await send("START_SCRAPE")));
-btnStopScrape.addEventListener("click", async () => render(await send("STOP_SCRAPE")));
 btnStartExecute.addEventListener("click", async () => {
   setScrapeMsg("执行中…");
   const status = await send("START_EXECUTE");

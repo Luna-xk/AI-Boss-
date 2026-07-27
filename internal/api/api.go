@@ -49,6 +49,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.Handle("/api/matches", a.cors(http.HandlerFunc(a.handleMatchesList)))
 	mux.Handle("/api/queue/next", a.cors(http.HandlerFunc(a.handleQueueNext)))
 	mux.Handle("/api/queue/result", a.cors(http.HandlerFunc(a.handleQueueResult)))
+	mux.Handle("/api/queue/reset-executing", a.cors(http.HandlerFunc(a.handleQueueResetExecuting)))
 	mux.Handle("/api/circuit/close", a.cors(http.HandlerFunc(a.handleCircuitClose)))
 	mux.Handle("/api/circuit/open", a.cors(http.HandlerFunc(a.handleCircuitOpen)))
 	mux.Handle("/api/circuit", a.cors(http.HandlerFunc(a.handleCircuitGet)))

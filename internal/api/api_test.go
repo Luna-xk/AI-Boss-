@@ -465,3 +465,117 @@ func TestCORSAllowsChromeExtension(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueNextApplyLimitReturns429(t *testing.T) {
+	_, s, _, h := setupAPI(t)
+	cfg, err := s.GetConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DailyApplyMax = 1
+	if _, err := s.UpsertConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	pipe := &match.Pipeline{Store: s, Ranker: fakeRanker{score: 85}}
+	m1, err := pipe.Ingest(context.Background(), qualifyingJob("boss-limit-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := pipe.Ingest(context.Background(), qualifyingJob("boss-limit-2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateMatchStatus([]int64{m1.ID, m2.ID}, model.StatusPendingConfirm, model.StatusConfirmed); err != nil {
+		t.Fatal(err)
+	}
+
+	rr := doJSON(t, h, http.MethodGet, "/api/queue/next", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("first next=%d %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(t, h, http.MethodPost, "/api/queue/result", map[string]any{
+		"match_id": m1.ID,
+		"ok":       true,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("result=%d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = doJSON(t, h, http.MethodGet, "/api/queue/next", nil)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("next status=%d want 429 body=%s", rr.Code, rr.Body.String())
+	}
+	var errBody map[string]string
+	if err := json.Unmarshal(rr.Body.Bytes(), &errBody); err != nil {
+		t.Fatal(err)
+	}
+	if errBody["code"] != "apply_limit" {
+		t.Fatalf("code=%q want apply_limit body=%v", errBody["code"], errBody)
+	}
+
+	// Stuck match must remain confirmed (not claimed past the limit).
+	listed, err := s.ListMatches(model.StatusConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, x := range listed {
+		if x.ID == m2.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("m2 should stay confirmed, got %+v", listed)
+	}
+}
+
+func TestQueueResetExecuting(t *testing.T) {
+	_, s, _, h := setupAPI(t)
+	pipe := &match.Pipeline{Store: s, Ranker: fakeRanker{score: 85}}
+	m, err := pipe.Ingest(context.Background(), qualifyingJob("boss-reset-exec-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateMatchStatus([]int64{m.ID}, model.StatusPendingConfirm, model.StatusConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	rr := doJSON(t, h, http.MethodGet, "/api/queue/next", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("next=%d %s", rr.Code, rr.Body.String())
+	}
+	executing, err := s.ListMatches(model.StatusExecuting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executing) != 1 || executing[0].ID != m.ID {
+		t.Fatalf("want executing id=%d got %+v", m.ID, executing)
+	}
+
+	rr = doJSON(t, h, http.MethodPost, "/api/queue/reset-executing", map[string]any{})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("reset=%d %s", rr.Code, rr.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["reset"] != float64(1) {
+		t.Fatalf("reset=%v want 1", body["reset"])
+	}
+
+	confirmed, err := s.ListMatches(model.StatusConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(confirmed) != 1 || confirmed[0].ID != m.ID {
+		t.Fatalf("want confirmed id=%d got %+v", m.ID, confirmed)
+	}
+	executing, err = s.ListMatches(model.StatusExecuting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executing) != 0 {
+		t.Fatalf("executing should be empty, got %+v", executing)
+	}
+}

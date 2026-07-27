@@ -21,6 +21,7 @@
     <div class="toolbar">
       <button type="button" id="btn-refresh">刷新</button>
       <button type="button" class="danger" id="btn-close-circuit">解除熔断</button>
+      <button type="button" id="btn-reset-executing">重置执行中</button>
       <span id="circuit-badge" class="badge closed">熔断：未知</span>
       <span id="status" class="status"></span>
     </div>
@@ -95,6 +96,16 @@
         await refresh();
       } catch (e) {
         setStatus(statusEl, "解除失败: " + e.message, true);
+      }
+    });
+
+    document.getElementById("btn-reset-executing").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/queue/reset-executing", { method: "POST", body: {} });
+        setStatus(statusEl, `已重置执行中 ${res.reset ?? 0} 条`, false);
+        await refresh();
+      } catch (e) {
+        setStatus(statusEl, "重置失败: " + e.message, true);
       }
     });
 

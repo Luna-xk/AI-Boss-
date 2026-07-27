@@ -347,6 +347,16 @@ func (s *Store) SaveMatch(m model.MatchResult) (model.MatchResult, error) {
 		return model.MatchResult{}, err
 	}
 	if m.ID == 0 {
+		// Upsert by job_id: avoid duplicate active rows after dedup window expires.
+		var existingID int64
+		err := s.db.QueryRow(`SELECT id FROM match_results WHERE job_id=? ORDER BY id DESC LIMIT 1`, m.JobID).Scan(&existingID)
+		if err == nil {
+			m.ID = existingID
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return model.MatchResult{}, err
+		}
+	}
+	if m.ID == 0 {
 		res, err := s.db.Exec(`
 INSERT INTO match_results (job_id, rule_passed, rule_fail_reason, score, pros, risks, status, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -568,6 +578,29 @@ func (s *Store) CountActionsToday(action string) (int, error) {
 SELECT COUNT(*) FROM action_logs
 WHERE action=? AND substr(created_at, 1, 10)=?`, action, day).Scan(&n)
 	return n, err
+}
+
+// CountGreetedToday counts successful applies today (match_results status=greeted, UTC day).
+func (s *Store) CountGreetedToday() (int, error) {
+	day := time.Now().UTC().Format("2006-01-02")
+	var n int
+	err := s.db.QueryRow(`
+SELECT COUNT(*) FROM match_results
+WHERE status=? AND substr(updated_at, 1, 10)=?`, string(model.StatusGreeted), day).Scan(&n)
+	return n, err
+}
+
+// ResetExecutingToConfirmed moves stuck executing rows back to confirmed for retry.
+func (s *Store) ResetExecutingToConfirmed() (int64, error) {
+	res, err := s.db.Exec(`
+UPDATE match_results SET status=?, updated_at=?
+WHERE status=?`,
+		string(model.StatusConfirmed), time.Now().UTC().Format(time.RFC3339Nano), string(model.StatusExecuting),
+	)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 type rowScanner interface {
