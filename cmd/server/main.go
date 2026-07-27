@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 
 	"aijianli/internal/api"
 	"aijianli/internal/circuit"
@@ -37,11 +38,14 @@ func main() {
 
 	br := circuit.NewBreaker()
 	client := llm.NewFromEnv()
+	fakeLLM := os.Getenv("AIJIANLI_LLM_FAKE") == "1"
 	var summarizer resume.Summarizer = resume.StaticSummarizer{}
 	var ranker match.Ranker = fixedRanker{score: 80}
-	if client.APIKey != "" {
+	if client.APIKey != "" && !fakeLLM {
 		summarizer = resume.LLMSummarizer{Client: client}
 		ranker = match.LLMRanker{Client: client}
+	} else if fakeLLM {
+		log.Println("AIJIANLI_LLM_FAKE=1: static summarizer + fixed ranker (score 80)")
 	} else {
 		log.Println("AIJIANLI_LLM_API_KEY unset: static summarizer + fixed ranker")
 	}
