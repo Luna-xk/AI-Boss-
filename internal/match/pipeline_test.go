@@ -151,8 +151,9 @@ func TestPipelineIngestDedup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Status != model.StatusSkipped {
-		t.Fatalf("second status=%s, want skipped", second.Status)
+	// Still pending — return existing row instead of fake skipped, so UI pending count stays correct.
+	if second.Status != model.StatusPendingConfirm {
+		t.Fatalf("second status=%s, want pending_confirm (existing)", second.Status)
 	}
 
 	listed, err := s.ListMatches(model.StatusPendingConfirm)
