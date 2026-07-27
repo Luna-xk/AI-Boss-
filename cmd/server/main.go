@@ -4,9 +4,20 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+
+	"aijianli/internal/store"
 )
 
 func main() {
+	s, err := store.Open("data/app.db")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Migrate(); err != nil {
+		log.Fatal(err)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
