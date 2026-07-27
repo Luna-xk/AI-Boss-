@@ -513,7 +513,7 @@ VALUES (?, ?, ?, ?, ?, ?)`,
 
 func (s *Store) DailyReport(day string) (model.DailyReport, error) {
 	if day == "" {
-		day = time.Now().Format("2006-01-02")
+		day = time.Now().UTC().Format("2006-01-02")
 	}
 	rep := model.DailyReport{Date: day}
 
