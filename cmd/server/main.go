@@ -40,14 +40,16 @@ func main() {
 	client := llm.NewFromEnv()
 	fakeLLM := os.Getenv("AIJIANLI_LLM_FAKE") == "1"
 	var summarizer resume.Summarizer = resume.StaticSummarizer{}
-	var ranker match.Ranker = fixedRanker{score: 80}
+	var ranker match.Ranker = match.HeuristicRanker{}
 	if client.APIKey != "" && !fakeLLM {
 		summarizer = resume.LLMSummarizer{Client: client}
 		ranker = match.LLMRanker{Client: client}
+		log.Println("LLM ranking enabled")
 	} else if fakeLLM {
+		ranker = fixedRanker{score: 80}
 		log.Println("AIJIANLI_LLM_FAKE=1: static summarizer + fixed ranker (score 80)")
 	} else {
-		log.Println("AIJIANLI_LLM_API_KEY unset: static summarizer + fixed ranker")
+		log.Println("AIJIANLI_LLM_API_KEY unset: heuristic ranker (settings + resume)")
 	}
 
 	pipe := &match.Pipeline{Store: s, Ranker: ranker}

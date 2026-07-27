@@ -263,10 +263,17 @@ settingsForm.addEventListener("submit", async (e) => {
     greeting_template: f.greeting_template.value,
   };
   const r = await putConfig(next);
+  if (!r.ok) {
+    showToast(settingsMsgEl, (r.body && r.body.error) || "保存失败", "err");
+    return;
+  }
+  const rf = await refilterMatches();
+  const dropped = rf.ok ? rf.body?.dropped ?? 0 : 0;
+  const kept = rf.ok ? rf.body?.kept ?? 0 : 0;
   showToast(
     settingsMsgEl,
-    r.ok ? "设置已保存" : (r.body && r.body.error) || "保存失败",
-    r.ok ? "ok" : "err"
+    `设置已保存，并按新规则重筛：保留 ${kept}，剔除 ${dropped}`,
+    "ok"
   );
 });
 

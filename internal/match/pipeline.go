@@ -179,6 +179,80 @@ func (p *Pipeline) Ingest(ctx context.Context, job model.Job) (model.MatchResult
 	return m, nil
 }
 
+// RefilterPending re-applies RuleFilter + Rank to all pending_confirm matches using current config/profile.
+func (p *Pipeline) RefilterPending(ctx context.Context) (kept, dropped int, err error) {
+	if p == nil || p.Store == nil || p.Ranker == nil {
+		return 0, 0, fmt.Errorf("pipeline not ready")
+	}
+	cfg, err := p.Store.GetConfig()
+	if err != nil {
+		return 0, 0, err
+	}
+	profile, _ := p.Store.GetProfile()
+	summary := ""
+	if profile.Summary != "" {
+		summary = profile.Summary
+	}
+	list, err := p.Store.ListMatches(model.StatusPendingConfirm)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, m := range list {
+		job := model.Job{}
+		if m.Job != nil {
+			job = *m.Job
+		} else {
+			continue
+		}
+		passed, reason := RuleFilter(job, cfg)
+		if !passed {
+			_, err := p.Store.SaveMatch(model.MatchResult{
+				JobID:          job.ID,
+				RulePassed:     false,
+				RuleFailReason: reason,
+				Status:         model.StatusSkipped,
+				Pros:           []string{},
+				Risks:          []string{},
+				Score:          0,
+			})
+			if err != nil {
+				return kept, dropped, err
+			}
+			dropped++
+			continue
+		}
+		score, pros, risks, err := p.Ranker.Rank(ctx, summary, job)
+		if err != nil {
+			return kept, dropped, err
+		}
+		status := model.StatusPendingConfirm
+		if score < cfg.MinScore {
+			status = model.StatusSkipped
+			dropped++
+		} else {
+			kept++
+		}
+		if pros == nil {
+			pros = []string{}
+		}
+		if risks == nil {
+			risks = []string{}
+		}
+		_, err = p.Store.SaveMatch(model.MatchResult{
+			JobID:      job.ID,
+			RulePassed: true,
+			Score:      score,
+			Pros:       pros,
+			Risks:      risks,
+			Status:     status,
+		})
+		if err != nil {
+			return kept, dropped, err
+		}
+	}
+	return kept, dropped, nil
+}
+
 func (p *Pipeline) findRecentDedup(platformID string, dedupDays int) (model.MatchResult, bool, error) {
 	if platformID == "" || dedupDays <= 0 {
 		return model.MatchResult{}, false, nil

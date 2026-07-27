@@ -75,6 +75,10 @@ async function skipMatches(ids) {
   });
 }
 
+async function refilterMatches() {
+  return request("/api/matches/refilter", { method: "POST", body: "{}" });
+}
+
 async function getConfig() {
   return request("/api/config");
 }

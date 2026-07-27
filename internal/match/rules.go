@@ -11,10 +11,10 @@ import (
 
 var yearsReqRE = regexp.MustCompile(`要求\s*(\d+)\s*年`)
 
-// RuleFilter applies hard rules before LLM ranking.
+// RuleFilter applies hard rules before LLM/heuristic ranking.
 // Matching is case-insensitive. Returns (false, reason) on first failure.
 func RuleFilter(job model.Job, cfg model.SearchConfig) (passed bool, reason string) {
-	if !cityOK(job.City, cfg) {
+	if !cityOK(job, cfg) {
 		return false, "city"
 	}
 	if hit, word := containsAny(job.Company, cfg.ExcludeCompanies); hit {
@@ -24,12 +24,19 @@ func RuleFilter(job model.Job, cfg model.SearchConfig) (passed bool, reason stri
 	if hit, word := containsAny(haystack, cfg.ExcludeKeywords); hit {
 		return false, fmt.Sprintf("exclude_keyword:%s", word)
 	}
+	if hourlySalary(job.SalaryText) {
+		return false, "salary_hourly"
+	}
 	if !salaryOK(job, cfg) {
 		return false, "salary"
 	}
 	if len(cfg.Keywords) > 0 {
-		if hit, _ := containsAny(haystack, cfg.Keywords); !hit {
-			return false, "keyword"
+		keys := expandKeywords(cfg.Keywords)
+		// Prefer title match; list cards often have weak JD
+		if hit, _ := containsAny(job.Title, keys); !hit {
+			if hit2, _ := containsAny(haystack, keys); !hit2 {
+				return false, "keyword"
+			}
 		}
 	}
 	if !yearsOK(job.JD, cfg.YearsMax) {
@@ -38,26 +45,50 @@ func RuleFilter(job model.Job, cfg model.SearchConfig) (passed bool, reason stri
 	return true, ""
 }
 
-func cityOK(city string, cfg model.SearchConfig) bool {
-	cityLower := strings.ToLower(strings.TrimSpace(city))
-	if cfg.AllowRemote && (strings.Contains(cityLower, "远程") || strings.Contains(cityLower, "remote")) {
+func hourlySalary(salaryText string) bool {
+	s := strings.ToLower(salaryText)
+	return strings.Contains(s, "元/时") || strings.Contains(s, "/时") || strings.Contains(s, "时薪")
+}
+
+func expandKeywords(keys []string) []string {
+	var out []string
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		out = append(out, k)
+		lk := strings.ToLower(k)
+		switch lk {
+		case "golang":
+			out = append(out, "go")
+		case "go":
+			out = append(out, "golang")
+		case "后端":
+			out = append(out, "backend", "服务端")
+		case "backend":
+			out = append(out, "后端")
+		}
+	}
+	return out
+}
+
+func cityOK(job model.Job, cfg model.SearchConfig) bool {
+	cityLower := strings.ToLower(strings.TrimSpace(job.City))
+	remoteHay := strings.ToLower(job.Title + "\n" + job.City + "\n" + job.JD)
+	remote := strings.Contains(remoteHay, "远程") || strings.Contains(remoteHay, "remote") || strings.Contains(remoteHay, "居家")
+	if cfg.AllowRemote && remote {
 		return true
 	}
 	if len(cfg.Cities) == 0 {
 		return true
 	}
-	// 「全国」表示不限制城市
 	for _, c := range cfg.Cities {
 		if strings.TrimSpace(c) == "全国" {
 			return true
 		}
 	}
-	// Empty job city must not pass when Cities is set: strings.Contains("北京","") is true.
 	if cityLower == "" {
-		// Remote-friendly titles often leave city blank on list cards
-		if cfg.AllowRemote {
-			return true
-		}
 		return false
 	}
 	for _, c := range cfg.Cities {
@@ -66,7 +97,6 @@ func cityOK(city string, cfg model.SearchConfig) bool {
 			continue
 		}
 		cl := strings.ToLower(c)
-		// Exact or job city contains config city (job⊇config); no reverse contains.
 		if cityLower == cl || strings.Contains(cityLower, cl) {
 			return true
 		}

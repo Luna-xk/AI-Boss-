@@ -142,6 +142,23 @@ type idsBody struct {
 	IDs []int64 `json:"ids"`
 }
 
+func (a *API) handleMatchesRefilter(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+		return
+	}
+	if a.pipeline == nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "pipeline not configured")
+		return
+	}
+	kept, dropped, err := a.pipeline.RefilterPending(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kept": kept, "dropped": dropped})
+}
+
 func (a *API) handleMatchesConfirm(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")

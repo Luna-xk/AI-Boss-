@@ -63,7 +63,7 @@ const SELECTORS = {
   listLink: ["a.job-name", "a[href*='job_detail']", "a[href*='encryptJobId']"],
 };
 
-const SALARY_RE = /(\d+)\s*[-–—~～]\s*(\d+)\s*[Kk千]/;
+const SALARY_RE = /(\d+)\s*[-–—~～]\s*(\d+)\s*[Kk千](?!\s*元)/;
 
 function textOf(el) {
   return (el?.textContent || "").replace(/\s+/g, " ").trim();

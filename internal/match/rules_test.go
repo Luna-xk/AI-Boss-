@@ -123,13 +123,30 @@ func TestRuleFilterAllowRemote(t *testing.T) {
 	}
 }
 
-func TestRuleFilterCityContains(t *testing.T) {
+func TestRuleFilterRemoteInTitle(t *testing.T) {
 	cfg := baseCfg()
+	cfg.AllowRemote = true
 	job := baseJob()
-	job.City = "北京市朝阳区"
+	job.City = ""
+	job.Title = "Go 远程开发"
 	ok, reason := match.RuleFilter(job, cfg)
 	if !ok {
-		t.Fatalf("want pass city contains, got %s", reason)
+		t.Fatalf("want pass remote-in-title, got %s", reason)
+	}
+}
+
+func TestRuleFilterHourlyRejected(t *testing.T) {
+	cfg := baseCfg()
+	job := baseJob()
+	job.SalaryText = "20-50元/时"
+	job.SalaryMin = 20
+	job.SalaryMax = 50
+	ok, reason := match.RuleFilter(job, cfg)
+	if ok {
+		t.Fatal("want reject hourly")
+	}
+	if reason != "salary_hourly" {
+		t.Fatalf("reason=%q", reason)
 	}
 }
 
