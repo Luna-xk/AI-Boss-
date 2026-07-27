@@ -50,7 +50,14 @@ const SELECTORS = {
     "[class*='JobCard']",
   ],
   listTitle: [".job-name", "a.job-name", "[class*='JobName']"],
-  listCompany: [".company-name", "h3.company-name a", "[class*='CompanyName']"],
+  listCompany: [
+    ".company-name",
+    "h3.company-name a",
+    "h3.company-name",
+    ".boss-info .boss-name",
+    "a.boss-info .boss-name",
+    ".company-info .company-name",
+  ],
   listSalary: [".salary", "span.salary"],
   listCity: [".job-area", ".job-area-wrapper", "[class*='JobArea']"],
   listLink: ["a.job-name", "a[href*='job_detail']", "a[href*='encryptJobId']"],
@@ -405,24 +412,29 @@ function scrapeListPage() {
   return { jobs };
 }
 
-function scrapePage() {
+function scrapePage(mode) {
   if (isHomeOrUselessPage()) {
     return {
       error_code: "not_job_page",
-      message: "当前是首页。请先搜索职位，点开左侧某个岗位，再点「采集本页」",
+      message: "当前是首页。请先打开职位搜索页，再点「采集列表」",
     };
   }
-  // Split-view geek job page: scrape the currently selected job (preferred)
-  if (isGeekJobSearchPage()) {
+  // mode=detail → only the selected/right panel job (richer JD)
+  if (mode === "detail") {
+    if (isGeekJobSearchPage()) return scrapeSplitViewActiveJob();
+    if (isDetailPage()) return scrapeDetailPage();
+    return scrapeSplitViewActiveJob();
+  }
+  // default / mode=list → batch all visible cards (fast path)
+  if (isGeekJobSearchPage() || !isDetailPage()) {
+    const list = scrapeListPage();
+    if (list.jobs && list.jobs.length) return list;
+    // fallback to active detail if list parse failed but panel open
     const active = scrapeSplitViewActiveJob();
-    if (active.job || active.error_code === "not_job_page") return active;
-    // fall through only for soft selector issues — still return the soft error
-    return active;
+    if (active.job) return active;
+    return list;
   }
-  if (isDetailPage()) {
-    return scrapeDetailPage();
-  }
-  return scrapeListPage();
+  return scrapeDetailPage();
 }
 
 // --- GREET (only when background supplies a confirmed queue task) ---
@@ -669,7 +681,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg?.type === "SCRAPE_PAGE") {
     try {
-      sendResponse(scrapePage());
+      sendResponse(scrapePage(msg.mode || "list"));
     } catch (e) {
       sendResponse({ error_code: "selector_missing", hard: false, message: String(e) });
     }

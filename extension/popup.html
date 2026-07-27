@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <title>AI简历 Boss 助手</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 12px; min-width: 240px; }
+    body { font-family: system-ui, sans-serif; margin: 12px; min-width: 260px; }
     .status { margin-bottom: 10px; font-size: 14px; }
     .online { color: #0a7; }
     .offline { color: #c33; }
@@ -22,9 +22,10 @@
 <body>
   <div id="backend-status" class="status offline">后端：检测中…</div>
   <div id="circuit-status" class="circuit">熔断：—</div>
-  <p class="hint">请在职位搜索页点开左侧岗位，等右侧出现「立即沟通」后再点采集。</p>
+  <p class="hint">在职位搜索页滚动加载更多后，点「采集列表」可一次上报当前页可见岗位。</p>
   <div class="row">
-    <button type="button" id="btn-scrape-page">采集本页</button>
+    <button type="button" id="btn-scrape-list">采集列表</button>
+    <button type="button" id="btn-scrape-detail">采集当前</button>
   </div>
   <div class="row">
     <button type="button" id="btn-start-execute">开始执行</button>

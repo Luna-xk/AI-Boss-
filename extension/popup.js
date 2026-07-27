@@ -1,7 +1,8 @@
 const backendEl = document.getElementById("backend-status");
 const circuitEl = document.getElementById("circuit-status");
 const scrapeMsgEl = document.getElementById("scrape-msg");
-const btnScrapePage = document.getElementById("btn-scrape-page");
+const btnScrapeList = document.getElementById("btn-scrape-list");
+const btnScrapeDetail = document.getElementById("btn-scrape-detail");
 const btnStartExecute = document.getElementById("btn-start-execute");
 const btnStopExecute = document.getElementById("btn-stop-execute");
 const btnCloseCircuit = document.getElementById("btn-close-circuit");
@@ -44,8 +45,9 @@ function render(status) {
     circuitEl.className = "circuit";
   }
 
-  // Allow scrape even when circuit open (so user can retry after reload); block execute only
-  btnScrapePage.disabled = !online;
+  const scrapeDisabled = !online;
+  btnScrapeList.disabled = scrapeDisabled;
+  btnScrapeDetail.disabled = scrapeDisabled;
   btnStartExecute.disabled = !online || c.open || status.executing;
   btnStopExecute.disabled = !status.executing;
   btnCloseCircuit.disabled = !online || !c.open;
@@ -54,7 +56,7 @@ function render(status) {
 function formatScrapeResult(scrape) {
   if (!scrape) return;
   if (scrape.error_code === "selector_missing") {
-    setScrapeMsg(scrape.message || "选择器失效，请点开右侧有「立即沟通」的岗位后再采", "err");
+    setScrapeMsg(scrape.message || "选择器失效：请确认在职位搜索页且列表已加载", "err");
     return;
   }
   if (scrape.error_code === "not_job_page" || scrape.error_code === "not_zhipin_tab") {
@@ -73,7 +75,10 @@ function formatScrapeResult(scrape) {
     setScrapeMsg(scrape.message || scrape.error_code || "采集失败", "err");
     return;
   }
-  setScrapeMsg(`已上报 ${scrape.ingested}/${scrape.total} 条（规则未过的不会进待确认）`, "ok");
+  setScrapeMsg(
+    `已上报 ${scrape.ingested}/${scrape.total} 条（未过规则/分数的不会进待确认）`,
+    "ok"
+  );
 }
 
 async function refresh() {
@@ -85,11 +90,12 @@ async function refresh() {
   }
 }
 
-btnScrapePage.addEventListener("click", async () => {
-  setScrapeMsg("采集中…");
-  btnScrapePage.disabled = true;
+async function runScrape(mode) {
+  setScrapeMsg(mode === "detail" ? "采集当前详情…" : "批量采集列表…");
+  btnScrapeList.disabled = true;
+  btnScrapeDetail.disabled = true;
   try {
-    const status = await send("SCRAPE_CURRENT_PAGE");
+    const status = await send("SCRAPE_CURRENT_PAGE", { mode });
     render(status);
     formatScrapeResult(status.scrape);
   } catch (e) {
@@ -98,10 +104,14 @@ btnScrapePage.addEventListener("click", async () => {
     try {
       await refresh();
     } catch {
-      btnScrapePage.disabled = false;
+      btnScrapeList.disabled = false;
+      btnScrapeDetail.disabled = false;
     }
   }
-});
+}
+
+btnScrapeList.addEventListener("click", () => runScrape("list"));
+btnScrapeDetail.addEventListener("click", () => runScrape("detail"));
 
 btnStartExecute.addEventListener("click", async () => {
   setScrapeMsg("执行中…");

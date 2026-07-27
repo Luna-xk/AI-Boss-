@@ -188,18 +188,18 @@ async function ingestOne(job) {
   return r;
 }
 
-async function scrapeCurrentPage() {
+async function scrapeCurrentPage(mode = "list") {
   const tab = await activeZhipinTab();
   let scraped;
   try {
-    scraped = await sendToContent(tab.id, { type: "SCRAPE_PAGE" });
+    scraped = await sendToContent(tab.id, { type: "SCRAPE_PAGE", mode });
   } catch (e) {
     const msg = String(e.message || e);
     state.lastScrape = { ok: false, error_code: "inject_failed", message: msg };
     return {
       ok: false,
       error_code: "inject_failed",
-      message: "无法注入页面脚本，请刷新 Boss 页面后再点采集本页",
+      message: "无法注入页面脚本，请刷新 Boss 页面后再点采集",
     };
   }
 
@@ -441,7 +441,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         break;
       case "SCRAPE_CURRENT_PAGE": {
         try {
-          const result = await scrapeCurrentPage();
+          const mode = msg.mode === "detail" ? "detail" : "list";
+          const result = await scrapeCurrentPage(mode);
           sendResponse({ ...getPublicStatus(), scrape: result });
         } catch (e) {
           const message = String(e.message || e);
