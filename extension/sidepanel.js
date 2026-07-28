@@ -124,6 +124,24 @@ async function refreshMatches() {
   renderJobs();
 }
 
+const SCRAPE_ERR_ZH = {
+  collect_limit: "今日采集已达上限，请到「设置」提高日采集上限后重试",
+  not_zhipin_tab: "请先打开 Boss 直聘职位页，再点采集",
+  no_active_tab: "找不到浏览器标签页，请刷新 Boss 页后重试",
+  inject_failed: "无法注入页面脚本，请刷新 Boss 页面后再点采集",
+  selector_missing: "页面结构未识别到岗位卡片，请确认在搜索列表页并滚动加载",
+  empty: "未解析到岗位，请滚动列表加载更多后再采集",
+  not_job_page: "当前不是职位页，请打开搜索列表后再采集",
+  ingest_failed: "上报本机后端失败，请确认服务已启动",
+  no_response: "页面脚本无响应，请刷新 Boss 页后重试",
+};
+
+function scrapeFailText(scrape) {
+  const code = scrape.error_code || "";
+  if (scrape.message && !/^[a-z_]+$/i.test(scrape.message)) return scrape.message;
+  return SCRAPE_ERR_ZH[code] || scrape.message || code || "采集失败";
+}
+
 async function runScrape(mode) {
   showToast(jobsMsgEl, mode === "detail" ? "采集当前详情…" : "批量采集列表…");
   try {
@@ -131,15 +149,23 @@ async function runScrape(mode) {
     status = res;
     renderStatus();
     const scrape = res.scrape || {};
-    if (!scrape.ok) {
-      showToast(jobsMsgEl, scrape.message || scrape.error_code || "采集失败", "err");
+    const hasStats = scrape.total != null || scrape.ingested != null;
+    if (!scrape.ok && !hasStats) {
+      showToast(jobsMsgEl, scrapeFailText(scrape), "err");
+    } else if (!scrape.ok && scrape.error_code === "collect_limit") {
+      showToast(jobsMsgEl, scrapeFailText(scrape), "err");
     } else {
       const pending = scrape.pending ?? 0;
       const skipped = scrape.skipped ?? 0;
-      let tip = `采集 ${scrape.ingested}/${scrape.total}：待确认 ${pending}`;
+      const ingested = scrape.ingested ?? 0;
+      const total = scrape.total ?? 0;
+      let tip = `采集 ${ingested}/${total}：待确认 ${pending}`;
       if (skipped) tip += `，跳过 ${skipped}（规则未过或已处理过）`;
-      if (pending === 0 && scrape.ingested > 0) {
-        tip += "。列表只显示「待确认」；请检查城市/关键词，或勾选「允许远程」";
+      if (pending === 0 && ingested > 0) {
+        tip += "。列表只显示「待确认」；请检查城市/薪资/关键词";
+      }
+      if (!scrape.ok && !ingested) {
+        tip = scrapeFailText(scrape);
       }
       showToast(jobsMsgEl, tip, pending > 0 ? "ok" : "err");
     }
@@ -240,6 +266,7 @@ async function loadSettings() {
   f.exclude_companies.value = (c.exclude_companies || []).join(",");
   f.min_score.value = c.min_score ?? 70;
   f.daily_apply_max.value = c.daily_apply_max ?? 20;
+  f.daily_collect_max.value = c.daily_collect_max ?? 50;
   f.allow_remote.checked = !!c.allow_remote;
   f.greeting_template.value = c.greeting_template || "";
 }
@@ -259,6 +286,7 @@ settingsForm.addEventListener("submit", async (e) => {
     exclude_companies: csvToArr(f.exclude_companies.value),
     min_score: Number(f.min_score.value) || 70,
     daily_apply_max: Number(f.daily_apply_max.value) || 20,
+    daily_collect_max: Number(f.daily_collect_max.value) || 50,
     allow_remote: f.allow_remote.checked,
     greeting_template: f.greeting_template.value,
   };
@@ -272,7 +300,7 @@ settingsForm.addEventListener("submit", async (e) => {
   const kept = rf.ok ? rf.body?.kept ?? 0 : 0;
   showToast(
     settingsMsgEl,
-    `设置已保存，并按新规则重筛：保留 ${kept}，剔除 ${dropped}`,
+    `设置已保存，并按新规则重筛（含已跳过）：保留/复活 ${kept}，剔除 ${dropped}`,
     "ok"
   );
 });

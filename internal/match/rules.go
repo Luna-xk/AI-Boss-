@@ -68,6 +68,12 @@ func expandKeywords(keys []string) []string {
 			out = append(out, "backend", "服务端")
 		case "backend":
 			out = append(out, "后端")
+		case "区块链":
+			out = append(out, "blockchain", "web3", "智能合约")
+		case "blockchain":
+			out = append(out, "区块链", "web3")
+		case "web3":
+			out = append(out, "区块链", "blockchain")
 		}
 	}
 	return out

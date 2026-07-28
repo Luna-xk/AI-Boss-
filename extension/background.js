@@ -53,19 +53,32 @@ function randomBetween(minSec, maxSec) {
   return min + Math.random() * (max - min);
 }
 
+function isZhipinTab(tab) {
+  return !!(tab?.id && tab.url && /zhipin\.com/i.test(tab.url));
+}
+
+/** Prefer the active Boss tab; Side Panel focus can make currentWindow flaky. */
 function activeZhipinTab() {
   return new Promise((resolve, reject) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tab = tabs && tabs[0];
-      if (!tab?.id) {
-        reject(new Error("no_active_tab"));
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }, (focused) => {
+      if (isZhipinTab(focused && focused[0])) {
+        resolve(focused[0]);
         return;
       }
-      if (!tab.url || !/zhipin\.com/i.test(tab.url)) {
-        reject(new Error("not_zhipin_tab"));
-        return;
-      }
-      resolve(tab);
+      chrome.tabs.query({ active: true, currentWindow: true }, (curr) => {
+        if (isZhipinTab(curr && curr[0])) {
+          resolve(curr[0]);
+          return;
+        }
+        chrome.tabs.query({ url: ["*://*.zhipin.com/*", "*://zhipin.com/*"] }, (all) => {
+          const tab = (all || []).find((t) => t.active) || (all || [])[0];
+          if (!isZhipinTab(tab)) {
+            reject(new Error("not_zhipin_tab"));
+            return;
+          }
+          resolve(tab);
+        });
+      });
     });
   });
 }
@@ -250,23 +263,50 @@ async function scrapeCurrentPage(mode = "list") {
     const pending = Number(body.pending) || 0;
     const skipped = Number(body.skipped) || 0;
     const total = Number(body.total) || jobs.length;
-    state.lastScrape = {
-      ok: ingested > 0 || pending > 0,
+    const results = body.results || [];
+    const limitHit = results.some(
+      (x) => x && (x.code === "collect_limit" || /collect_limit/i.test(String(x.error || "")))
+    );
+
+    // Hit daily collect cap with nothing new saved — explain clearly (was blank →「采集失败」)
+    if (limitHit && ingested === 0) {
+      const msg =
+        "今日采集已达上限，请到「设置」提高日采集上限后重试（或等明天）";
+      state.lastScrape = {
+        ok: false,
+        error_code: "collect_limit",
+        message: msg,
+        ingested,
+        pending,
+        skipped,
+        total,
+        results,
+      };
+      return {
+        ok: false,
+        error_code: "collect_limit",
+        message: msg,
+        ingested,
+        pending,
+        skipped,
+        total,
+        results,
+        circuit: { ...state.circuit },
+      };
+    }
+
+    // HTTP + parse succeeded (pending may still be 0 if all skipped by rules)
+    const payload = {
+      ok: true,
       ingested,
       pending,
       skipped,
       total,
-      results: body.results || [],
-    };
-    return {
-      ok: ingested > 0 || pending > 0,
-      ingested,
-      pending,
-      skipped,
-      total,
-      results: body.results || [],
+      results,
       circuit: { ...state.circuit },
     };
+    state.lastScrape = { ...payload };
+    return payload;
   } catch (e) {
     state.lastScrape = { ok: false, error_code: "ingest_failed", message: String(e) };
     return { ok: false, error_code: "ingest_failed", message: String(e) };

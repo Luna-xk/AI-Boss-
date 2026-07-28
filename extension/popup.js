@@ -71,14 +71,20 @@ function formatScrapeResult(scrape) {
     setScrapeMsg("无活动标签页", "err");
     return;
   }
+  if (scrape.error_code === "collect_limit") {
+    setScrapeMsg(scrape.message || "今日采集已达上限，请提高日采集上限后重试", "err");
+    return;
+  }
   if (!scrape.ok) {
     setScrapeMsg(scrape.message || scrape.error_code || "采集失败", "err");
     return;
   }
-  setScrapeMsg(
-    `已上报 ${scrape.ingested}/${scrape.total} 条（未过规则/分数的不会进待确认）`,
-    "ok"
-  );
+  const pending = scrape.pending ?? 0;
+  const skipped = scrape.skipped ?? 0;
+  let tip = `已上报 ${scrape.ingested}/${scrape.total}（待确认 ${pending}`;
+  if (skipped) tip += `，跳过 ${skipped}`;
+  tip += "）";
+  setScrapeMsg(tip, pending > 0 ? "ok" : "err");
 }
 
 async function refresh() {

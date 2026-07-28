@@ -43,30 +43,43 @@ func (p *Pipeline) Ingest(ctx context.Context, job model.Job) (model.MatchResult
 	}
 
 	// 1. Dedup within DedupDays for terminal / in-flight statuses.
+	// Previously-skipped rows are re-evaluated (settings may have loosened).
 	if existing, ok, err := p.findRecentDedup(job.PlatformID, cfg.DedupDays); err != nil {
 		return model.MatchResult{}, err
 	} else if ok {
-		_ = p.Store.AddLog(model.ActionLog{
-			JobID:     existing.JobID,
-			Action:    "dedup_skip",
-			OK:        true,
-			ErrorCode: "dedup",
-			Message:   fmt.Sprintf("platform_id=%s status=%s", job.PlatformID, existing.Status),
-		})
-		// Still in pipeline — return existing row so UI pending count stays meaningful
-		if existing.Status == model.StatusPendingConfirm || existing.Status == model.StatusConfirmed || existing.Status == model.StatusExecuting {
+		switch existing.Status {
+		case model.StatusPendingConfirm, model.StatusConfirmed, model.StatusExecuting:
+			_ = p.Store.AddLog(model.ActionLog{
+				JobID:     existing.JobID,
+				Action:    "dedup_skip",
+				OK:        true,
+				ErrorCode: "dedup",
+				Message:   fmt.Sprintf("platform_id=%s status=%s", job.PlatformID, existing.Status),
+			})
+			return existing, nil
+		case model.StatusGreeted, model.StatusFailed:
+			_ = p.Store.AddLog(model.ActionLog{
+				JobID:     existing.JobID,
+				Action:    "dedup_skip",
+				OK:        true,
+				ErrorCode: "dedup",
+				Message:   fmt.Sprintf("platform_id=%s status=%s", job.PlatformID, existing.Status),
+			})
+			return model.MatchResult{
+				JobID:      existing.JobID,
+				RulePassed: existing.RulePassed,
+				Score:      existing.Score,
+				Pros:       existing.Pros,
+				Risks:      existing.Risks,
+				Status:     model.StatusSkipped,
+				UpdatedAt:  time.Now().UTC(),
+				Job:        existing.Job,
+			}, nil
+		case model.StatusSkipped:
+			// Fall through and re-run RuleFilter + Rank with current config.
+		default:
 			return existing, nil
 		}
-		return model.MatchResult{
-			JobID:      existing.JobID,
-			RulePassed: existing.RulePassed,
-			Score:      existing.Score,
-			Pros:       existing.Pros,
-			Risks:      existing.Risks,
-			Status:     model.StatusSkipped,
-			UpdatedAt:  time.Now().UTC(),
-			Job:        existing.Job,
-		}, nil
 	}
 
 	// Collect limit: block new platform IDs when today already at/over DailyCollectMax.
@@ -179,7 +192,8 @@ func (p *Pipeline) Ingest(ctx context.Context, job model.Job) (model.MatchResult
 	return m, nil
 }
 
-// RefilterPending re-applies RuleFilter + Rank to all pending_confirm matches using current config/profile.
+// RefilterPending re-applies RuleFilter + Rank to pending_confirm and skipped matches
+// using current config/profile, so loosening settings can revive previously skipped jobs.
 func (p *Pipeline) RefilterPending(ctx context.Context) (kept, dropped int, err error) {
 	if p == nil || p.Store == nil || p.Ranker == nil {
 		return 0, 0, fmt.Errorf("pipeline not ready")
@@ -193,9 +207,13 @@ func (p *Pipeline) RefilterPending(ctx context.Context) (kept, dropped int, err 
 	if profile.Summary != "" {
 		summary = profile.Summary
 	}
-	list, err := p.Store.ListMatches(model.StatusPendingConfirm)
-	if err != nil {
-		return 0, 0, err
+	var list []model.MatchResult
+	for _, st := range []model.JobStatus{model.StatusPendingConfirm, model.StatusSkipped} {
+		part, err := p.Store.ListMatches(st)
+		if err != nil {
+			return 0, 0, err
+		}
+		list = append(list, part...)
 	}
 	for _, m := range list {
 		job := model.Job{}
@@ -218,7 +236,9 @@ func (p *Pipeline) RefilterPending(ctx context.Context) (kept, dropped int, err 
 			if err != nil {
 				return kept, dropped, err
 			}
-			dropped++
+			if m.Status == model.StatusPendingConfirm {
+				dropped++
+			}
 			continue
 		}
 		score, pros, risks, err := p.Ranker.Rank(ctx, summary, job)
@@ -228,7 +248,9 @@ func (p *Pipeline) RefilterPending(ctx context.Context) (kept, dropped int, err 
 		status := model.StatusPendingConfirm
 		if score < cfg.MinScore {
 			status = model.StatusSkipped
-			dropped++
+			if m.Status == model.StatusPendingConfirm {
+				dropped++
+			}
 		} else {
 			kept++
 		}

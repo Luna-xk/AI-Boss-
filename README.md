@@ -1,30 +1,45 @@
-# Boss 直聘半自动投递助手
+# AI简历 · Boss 半自动助手
 
-Chrome **侧边栏** + 本机轻后端，按简历与筛选条件匹配 Boss 岗位，并在**你勾选确认后**执行开聊与模板打招呼。
+本机 **Chrome 侧边栏扩展** + **Go 后端（SQLite）**，在 Boss 直聘搜索页采集岗位，按简历与筛选条件打分，**由你勾选确认后再打招呼**。
 
-## 半自动确认原则
-
-- 扩展只采集岗位与执行已确认队列，**不会**对未勾选岗位自动投递。
-- 匹配结果在侧边栏「岗位」页勾选后点「打招呼」才会开聊。
-- 出现验证码、频控或登录异常时熔断，已确认队列保留，等待人工处理后继续。
-- 后端默认监听 `127.0.0.1:8787`，**不存储** Boss 账号密码；扩展复用浏览器中已登录的 Boss 会话。
+> 半自动、不存 Boss 密码、默认只监听 `127.0.0.1`。请勿用于违规批量骚扰；注意平台风控与个人账号安全。
 
 ---
 
-## 1. 启动本机后端
+## 界面一览
+
+左侧为 Boss 搜索页，右侧为扩展侧边栏（岗位 / 设置 / 日报）：
+
+![Boss 搜索页与侧边栏并排](docs/images/boss-search-and-sidepanel.png)
+
+待确认列表示例（含匹配分与理由）：
+
+![侧边栏岗位列表](docs/images/sidepanel-jobs.png)
+
+侧边栏「岗位」页可批量采集、查看匹配分与理由，勾选后打招呼：
+
+| 区域 | 说明 |
+|------|------|
+| 顶部状态 | 「后端在线」表示本机服务可用；熔断触发时需人工处理后再继续 |
+| 采集列表 | 抓取当前搜索列表可见岗位并上报后端筛选 |
+| 采集当前 | 采集右侧详情/当前选中岗位（JD 更全） |
+| 待确认列表 | 仅展示通过规则且分数达标的岗位；含匹配分、公司、城市、理由 |
+| 打招呼 | 对勾选岗位确认并执行「立即沟通 + 模板消息」 |
+
+---
+
+## 快速开始
+
+### 1. 启动本机后端
+
+需要 Go 1.25+（见 `go.mod`）。
 
 ```bash
+cd aijianli
 go run ./cmd/server
 ```
 
-可选环境变量：
-
-| 变量 | 说明 |
-|------|------|
-| `AIJIANLI_LLM_API_KEY` | OpenAI 兼容 API Key；未设置时使用静态摘要 + 固定 80 分占位评分 |
-| `AIJIANLI_LLM_BASE` | API Base URL（默认 `https://api.openai.com/v1`） |
-| `AIJIANLI_LLM_MODEL` | 模型名（默认 `gpt-4o-mini`） |
-| `AIJIANLI_LLM_FAKE=1` | 强制使用占位 Ranker（固定 80 分），即使已配置 Key；供本地 smoke / 无 Key 测试 |
+终端出现 `listening on 127.0.0.1:8787` 即成功。数据文件：`data/app.db`（已在 `.gitignore`，不会进仓库）。
 
 健康检查：
 
@@ -33,7 +48,16 @@ curl -s http://127.0.0.1:8787/healthz
 # 期望: ok
 ```
 
-无 Key 烟雾测试（另开终端）：
+可选环境变量：
+
+| 变量 | 说明 |
+|------|------|
+| `AIJIANLI_LLM_API_KEY` | OpenAI 兼容 API Key；**未设置**时用启发式评分（按设置关键词 + 简历摘要） |
+| `AIJIANLI_LLM_BASE` | API Base（默认 `https://api.openai.com/v1`） |
+| `AIJIANLI_LLM_MODEL` | 模型名（默认 `gpt-4o-mini`） |
+| `AIJIANLI_LLM_FAKE=1` | 强制固定 80 分，便于本地联调 / smoke |
+
+无浏览器烟雾测试：
 
 ```bash
 chmod +x scripts/smoke_api.sh
@@ -42,91 +66,86 @@ AIJIANLI_LLM_FAKE=1 go run ./cmd/server &
 # 期望最后一行: SMOKE OK
 ```
 
-数据持久化在 `data/app.db`（SQLite）。
+### 2. 加载 Chrome 扩展
+
+1. 打开 `chrome://extensions/`，打开「开发者模式」
+2. 「加载已解压的扩展程序」→ 选择仓库中的 `extension/`（当前版本见 `extension/manifest.json`）
+3. 点击工具栏图标，打开 **侧边栏**
+4. 确认顶部显示 **后端在线**
+
+代码更新后：在扩展页点「重新加载」，必要时刷新 Boss 页面。
+
+### 3. 上传简历（首次）
+
+侧边栏暂不支持上传文件，请用本机设置页：
+
+[http://127.0.0.1:8787/settings.html](http://127.0.0.1:8787/settings.html)
+
+上传 PDF/文本简历后，后端会生成摘要，供匹配打分使用。城市、薪资、关键词、打招呼模板也可在侧边栏「设置」修改；保存后会按新规则重筛（含此前被跳过的岗位）。
 
 ---
 
-## 2. 加载 Chrome 扩展（侧边栏）
+## 日常使用流程
 
-1. Chrome → `chrome://extensions/` → 开启「开发者模式」
-2. 「加载已解压的扩展程序」→ 选择项目下的 `extension/`（版本 ≥ 0.2.0）
-3. 点击工具栏图标打开**侧边栏**（岗位 / 设置 / 日报）
-4. 简历首次上传仍可用 [设置页](http://127.0.0.1:8787/settings.html)；筛选与打招呼也可在侧边栏「设置」完成
+1. 保持 `go run ./cmd/server` 运行，侧边栏显示「后端在线」
+2. Chrome 登录 [Boss 直聘](https://www.zhipin.com)，进入**职位搜索列表**并滚动加载
+3. 侧边栏点 **采集列表**（或点开某个岗后用 **采集当前**）
+4. 在「岗位」页查看待确认列表 → 勾选 → **打招呼**
+5. 执行中可随时 **暂停执行**；遇验证码/频控时点 **解除熔断**，处理完 Boss 页面后再继续
 
-旧版 Web 待确认页仍可用，但日常建议只用侧边栏。
+### 采集结果怎么读
 
----
+- 提示类似 `采集 30/30：待确认 N，跳过 M`：M 表示未过规则、分数不够或短期内已处理过
+- **列表只显示「待确认」**；跳过项不在侧边栏展示
+- 若 N 长期为 0：检查侧边栏「设置」里的城市 / 薪资 / 关键词 / 最低分；改完保存会自动重筛
+- 「日采集上限」默认较高时可在设置中调整；触达上限后需提高上限或次日再采
 
-## 3. 日常流程（全在侧边栏）
+### 筛选逻辑（简要）
 
-1. `go run ./cmd/server`，扩展显示「后端在线」
-2. 打开并登录 Boss，进入职位搜索页，滚动加载列表
-3. 侧边栏点「采集列表」→ 勾选岗位 →「打招呼」
-4. 遇熔断时点「解除熔断」后再继续
-
----
-
-## 4. Web 控制台（可选）
-
-浏览器打开 [http://127.0.0.1:8787/settings.html](http://127.0.0.1:8787/settings.html) 可上传简历与改配置；日报页仍可用。
+1. **硬规则**：城市（含「全国」、允许远程）、薪资区间、关键词（含 golang↔go、区块链↔web3 等扩展）、排除词、时薪岗位等  
+2. **打分**：有 LLM Key 时精排；否则启发式评分；低于「最低分」进入跳过  
+3. **去重**：同一岗位在去重天数内不会重复进入待确认；改设置后可重筛复活
 
 ---
 
-## 5. Boss 采集说明（保留）
+## 目录结构
 
-### 4.1 登录 Boss
-
-在 Chrome 中打开 [https://www.zhipin.com](https://www.zhipin.com) 并完成登录（扫码/密码均由 Boss 页面处理，助手不保存凭据）。
-
-### 4.2 采集岗位
-
-1. 打开 Boss **岗位详情页**（扩展 `manifest.json` 已匹配 `*.zhipin.com`）。
-2. 点击扩展图标 → **采集本页**（单次上报当前详情）。Phase 1 **不支持**列表页连续轮询；请逐个打开详情后点采集。
-3. 扩展将岗位标题、公司、城市、薪资、JD、URL 等 `POST` 到 `/api/jobs/ingest`。
-4. 后端执行规则硬筛 + LLM 精排（或 `AIJIANLI_LLM_FAKE=1` 占位 80 分）→ 合格项进入 **待确认**。
-
-### 4.3 控制台确认
-
-1. 打开 [http://127.0.0.1:8787/](http://127.0.0.1:8787/) 刷新待确认列表。
-2. 勾选要投递的岗位 → **确认投递**（`POST /api/matches/confirm`）。
-3. 未确认项不会进入执行队列。
-
-### 4.4 扩展执行开聊 + 模板招呼
-
-1. 扩展 popup → **开始执行**（**暂停执行** 可随时停止）。
-2. 后台循环：`GET /api/queue/next` → 打开岗位 URL → content script 点击「立即沟通」→ 填入模板 → 发送 → `POST /api/queue/result`。
-3. 动作间隔由设置中的 `interval_min_sec` ~ `interval_max_sec` 随机等待。
-4. 执行完成后在 **日报** 查看 `greeted` 计数；已沟通过的岗位回报 `already_chat` 记为 **跳过**。
+```
+aijianli/
+├── cmd/server/          # 本机 HTTP 服务入口
+├── internal/            # API / 匹配 / 存储 / 熔断 / 简历
+├── extension/           # Chrome MV3 侧边栏扩展
+├── web/                 # 可选 Web 控制台（设置、日报）
+├── scripts/smoke_api.sh # API 烟雾测试
+├── docs/images/         # 说明截图
+└── data/                # 本地 SQLite（不入库）
+```
 
 ---
 
-## 5. 风控、熔断与恢复
+## 风控与熔断
 
-扩展或后端在以下情况会 **打开熔断**（`POST /api/circuit/open` 或执行结果风险码）：
+出现验证码、操作过频、需重新登录或页面选择器失效时会打开熔断：
 
-| 原因码 | 典型场景 |
-|--------|----------|
-| `captcha` | 出现验证码 / 滑块 |
+| 原因码 | 场景 |
+|--------|------|
+| `captcha` | 验证码 / 滑块 |
 | `rate_limit` | 操作过于频繁 |
-| `login_required` | 会话失效，需重新登录 Boss |
-| `selector_missing` | Boss 页面 DOM 改版，选择器未命中 |
+| `login_required` | Boss 会话失效 |
+| `selector_missing` | 页面改版导致解析失败 |
 
-熔断期间：
+熔断期间不再拉取新的打招呼任务；已确认队列保留。人工在 Boss 页处理完成后，侧边栏点 **解除熔断**，再继续打招呼。今日打招呼数达到 `daily_apply_max` 时暂停至次日。
 
-- `GET /api/queue/next` 返回 **423**，扩展停止拉取新任务。
-- 当前执行中的匹配若回报风险错误，状态回退为 **已确认**，**不丢失队列**。
-- 日报 `circuit_open=true`。
+---
 
-**人工处理后恢复：**
+## Web 控制台（可选）
 
-1. 在 Boss 页面完成验证 / 重新登录 / 确认页面正常。
-2. 控制台或 API 解除熔断：`POST /api/circuit/close`（Web 日报页亦可操作）。
-3. 若任务卡在 **执行中**，日报页点 **重置执行中**（`POST /api/queue/reset-executing`）将 `executing` → `confirmed`。
-4. 扩展 popup 再次 **开始执行**，从已确认队列继续。
+| 页面 | 地址 |
+|------|------|
+| 设置 / 上传简历 | http://127.0.0.1:8787/settings.html |
+| 日报 | http://127.0.0.1:8787/report.html |
 
-`GET /api/queue/next` 在今日已打招呼数 ≥ `daily_apply_max` 时返回 **429**（`code=apply_limit`）。`burst_limit` 由扩展间隔睡眠间接遵守，next 响应中亦回传该字段。
-
-查询熔断状态：`GET /api/circuit` → `{"open":true,"reason":"captcha"}`。
+日常推荐只用侧边栏；上传简历仍走设置页。
 
 ---
 
@@ -137,17 +156,22 @@ AIJIANLI_LLM_FAKE=1 go run ./cmd/server &
 | GET | `/healthz` | 健康检查 |
 | GET/PUT | `/api/config` | 筛选与执行配置 |
 | POST | `/api/profile/upload` | 上传简历 |
-| GET | `/api/profile` | 当前简历摘要 |
-| POST | `/api/jobs/ingest` | 扩展上报岗位 |
-| GET | `/api/matches?status=` | 按状态列出匹配 |
-| POST | `/api/matches/confirm` | 确认投递 |
+| GET | `/api/profile` | 简历摘要 |
+| POST | `/api/jobs/ingest` | 单条上报 |
+| POST | `/api/jobs/ingest-batch` | 批量上报 |
+| GET | `/api/matches?status=` | 按状态列出 |
+| POST | `/api/matches/confirm` | 确认打招呼 |
 | POST | `/api/matches/skip` | 忽略 |
-| GET | `/api/queue/next` | 取下一条已确认任务（达日上限则 429） |
+| POST | `/api/matches/refilter` | 按当前设置重筛 |
+| GET | `/api/queue/next` | 取下一条已确认任务 |
 | POST | `/api/queue/result` | 回报执行结果 |
-| POST | `/api/queue/reset-executing` | 卡住的 executing → confirmed |
-| GET | `/api/circuit` | 熔断状态 |
-| POST | `/api/circuit/open` | 打开熔断 |
-| POST | `/api/circuit/close` | 关闭熔断 |
+| GET/POST | `/api/circuit`、`/open`、`/close` | 熔断 |
 | GET | `/api/report/today` | 当日日报 |
 
-完整闭环可用 `scripts/smoke_api.sh` 在无 Boss 浏览器环境下验证。
+设计与实现计划见 `docs/superpowers/`。
+
+---
+
+## 许可与免责
+
+本项目仅供个人学习与求职效率辅助。使用时请遵守 Boss 直聘用户协议与当地法律法规；因滥用导致的账号限制由使用者自行承担。
